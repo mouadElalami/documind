@@ -23,13 +23,10 @@ ultralytics
 matplotlib
 
 # ---- OCR training (documind.training.train_ocr) and the trained recognizer used next to Tesseract
-transformers==4.46.3
-huggingface-hub>=0.25.0,<2.0
-tokenizers>=0.20.3,<0.22
-sentencepiece>=0.1.99       # tokenizer of microsoft/trocr-small-printed
-accelerate>=0.26
-tiktoken>=0.7.0             # fallback tokenizer path for TrOCR on Windows
-protobuf>=7.36.1,<8         # sentencepiece 0.2.3 expects a matching runtime/gencode version (Streamlit 1.67 accepts protobuf < 8)
+# NOTE: tokenizers 0.20.3 is a source build and currently only builds with maturin; pin to the last binary wheel that satisfies <0.21 when building locally.
+# On wheels-only installs, tokenizers 0.21.6 satisfies '>=0.20.3,<0.22' via a binary wheel (no rebuild).
+tokenizers>=0.20.3,<0.22 ; python_version >= "3.13"
+tokenizers<0.21,>=0.20.3 ; python_version < "3.13" ; markers != "platform_system == 'Windows'"
 
 # ---- Streamlit front end (streamlit_app.py); altair, used by its dashboard chart, comes with it
 streamlit>=1.30
