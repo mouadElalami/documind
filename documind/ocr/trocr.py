@@ -15,6 +15,7 @@ DOCUMIND_OCR_PRIMARY (trocr by default) is the engine that decides when both rea
 from __future__ import annotations
 
 import os
+import threading
 from pathlib import Path
 
 from PIL import Image
@@ -24,6 +25,7 @@ from .crops import clean_text
 
 MODEL_DIR = MODELS_DIR / "ocr_trocr"
 _engine = None
+_load_lock = threading.RLock()     # API worker threads: a second caller must wait for the model being loaded, not get None
 _tried = False
 
 
@@ -49,6 +51,11 @@ class TrOCRRecognizer:
         self.processor = TrOCRProcessor.from_pretrained(str(model_dir))
         self.model = VisionEncoderDecoderModel.from_pretrained(str(model_dir)).to(self.device).eval()
         self.num_beams, self.max_new_tokens = num_beams, max_new_tokens
+        self._lock = threading.Lock()                     # one shared model: generate() calls from API worker threads take turns
+
+    def _generate(self, *args, **kwargs):
+        with self._lock:
+            return self.model.generate(*args, **kwargs)
 
     def read(self, images: list[Image.Image], batch_size: int = 32) -> list[str]:
         out: list[str] = []
@@ -57,7 +64,7 @@ class TrOCRRecognizer:
             batch = [im.convert("RGB") for im in images[i:i + batch_size]]
             pixel = self.processor(images=batch, return_tensors="pt").pixel_values.to(self.device)
             with torch.no_grad(), torch.autocast(self.device, dtype=torch.float16, enabled=self.device == "cuda"):
-                ids = self.model.generate(pixel, num_beams=self.num_beams, max_new_tokens=self.max_new_tokens)
+                ids = self._generate(pixel, num_beams=self.num_beams, max_new_tokens=self.max_new_tokens)
             out += [clean_text(t) for t in self.processor.batch_decode(ids, skip_special_tokens=True)]
         return out
 
@@ -67,7 +74,7 @@ def _read_nbest(self, image: Image.Image, n: int = 5) -> list[str]:
     torch = self.torch
     pixel = self.processor(images=[image.convert("RGB")], return_tensors="pt").pixel_values.to(self.device)
     with torch.no_grad():
-        ids = self.model.generate(pixel, num_beams=max(self.num_beams, n), num_return_sequences=n, max_new_tokens=self.max_new_tokens)
+        ids = self._generate(pixel, num_beams=max(self.num_beams, n), num_return_sequences=n, max_new_tokens=self.max_new_tokens)
     texts = [clean_text(t) for t in self.processor.batch_decode(ids, skip_special_tokens=True)]
     return list(dict.fromkeys(t for t in texts if t))
 
@@ -89,14 +96,15 @@ def pretrained_engine():
     global _pre_engine, _pre_tried
     if os.getenv("DOCUMIND_PRETRAINED_OCR", "on").lower() in ("0", "off", "false", "no"):
         return None
-    if _pre_engine is None and not _pre_tried:
-        _pre_tried = True
-        try:
-            _pre_engine = TrOCRRecognizer(PRETRAINED)                              # a hub id: kept as a string (a Path would break it on Windows)
-        except Exception as exc:                                                   # no torch / transformers, no internet and no cache: Tesseract alone
-            import warnings
-            warnings.warn(f"pretrained OCR model {PRETRAINED!r} not available ({type(exc).__name__}: {exc}); Tesseract alone. "
-                          "Install: pip install -r requirements.txt (in the environment with PyTorch)", stacklevel=2)
+    with _load_lock:
+        if _pre_engine is None and not _pre_tried:
+            _pre_tried = True
+            try:
+                _pre_engine = TrOCRRecognizer(PRETRAINED)                              # a hub id: kept as a string (a Path would break it on Windows)
+            except Exception as exc:                                                   # no torch / transformers, no internet and no cache: Tesseract alone
+                import warnings
+                warnings.warn(f"pretrained OCR model {PRETRAINED!r} not available ({type(exc).__name__}: {exc}); Tesseract alone. "
+                              "Install: pip install -r requirements.txt (in the environment with PyTorch)", stacklevel=2)
     return _pre_engine
 
 
@@ -107,15 +115,16 @@ def get_engine(model_dir: Path = MODEL_DIR):
     if mode == "tesseract":
         return None
     strict = mode in ("trocr", "both")                 # asked for explicitly: a missing model is an error, not a silent fallback
-    if _engine is None and (not _tried or strict):
-        _tried = True
-        if not available(model_dir):
-            if strict:
-                raise SystemExit(f"DOCUMIND_OCR={mode} but {model_dir} does not exist. Train it: python -m documind.training.train_ocr")
-        else:
-            try:
-                _engine = TrOCRRecognizer(model_dir)
-            except ImportError as exc:
+    with _load_lock:
+        if _engine is None and (not _tried or strict):
+            _tried = True
+            if not available(model_dir):
                 if strict:
-                    raise SystemExit(f"DOCUMIND_OCR={mode} but a package is missing ({exc}). Run: pip install -r requirements-ocr.txt")
+                    raise SystemExit(f"DOCUMIND_OCR={mode} but {model_dir} does not exist. Train it: python -m documind.training.train_ocr")
+            else:
+                try:
+                    _engine = TrOCRRecognizer(model_dir)
+                except ImportError as exc:
+                    if strict:
+                        raise SystemExit(f"DOCUMIND_OCR={mode} but a package is missing ({exc}). Run: pip install -r requirements-ocr.txt")
     return _engine if _engine is not None else pretrained_engine()

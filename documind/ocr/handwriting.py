@@ -20,6 +20,7 @@ from __future__ import annotations
 import os
 import re
 import sys
+import threading
 import warnings
 
 import numpy as np
@@ -31,6 +32,7 @@ MODEL = os.getenv("HANDWRITING_MODEL", "microsoft/trocr-base-handwritten")
 LOW_CONF = float(os.getenv("HANDWRITING_LOW_CONF", "60"))
 ALWAYS = {"payee", "amount_words", "place", "date", "amount_digits", "signing_date"}      # cheque / contract values that are handwritten by nature: always give the recognizer a try
 _engine = None
+_load_lock = threading.Lock()     # API worker threads: a second caller waits for the model being loaded instead of getting None
 _tried = False
 _error = ""
 _runtime_errors: dict[str, str] = {}                 # engine label -> last error while reading ("" once it works again)
@@ -47,16 +49,17 @@ def get_engine():
     m = mode()
     if m == "off":
         return None
-    if _engine is None and (not _tried or m == "on"):
-        _tried = True
-        try:
-            from .trocr import TrOCRRecognizer
-            _engine = TrOCRRecognizer(MODEL, num_beams=int(os.getenv("HANDWRITING_BEAMS", "3")))
-        except Exception as exc:                              # no torch / no transformers / offline and not downloaded yet
-            _error = f"{type(exc).__name__}: {str(exc)[:140]}"
-            if m == "on":
-                raise SystemExit(f"DOCUMIND_HANDWRITING=on but {MODEL} could not be loaded ({type(exc).__name__}: {exc}). pip install -r requirements.txt, and run once with internet access.")
-            warnings.warn(f"Handwriting recognizer '{MODEL}' could not be loaded ({type(exc).__name__}: {exc}): handwriting will be read by Tesseract only. {_fix_hint()}", stacklevel=2)
+    with _load_lock:
+        if _engine is None and (not _tried or m == "on"):
+            _tried = True
+            try:
+                from .trocr import TrOCRRecognizer
+                _engine = TrOCRRecognizer(MODEL, num_beams=int(os.getenv("HANDWRITING_BEAMS", "3")))
+            except Exception as exc:                              # no torch / no transformers / offline and not downloaded yet
+                _error = f"{type(exc).__name__}: {str(exc)[:140]}"
+                if m == "on":
+                    raise SystemExit(f"DOCUMIND_HANDWRITING=on but {MODEL} could not be loaded ({type(exc).__name__}: {exc}). pip install -r requirements.txt, and run once with internet access.")
+                warnings.warn(f"Handwriting recognizer '{MODEL}' could not be loaded ({type(exc).__name__}: {exc}): handwriting will be read by Tesseract only. {_fix_hint()}", stacklevel=2)
     return _engine
 
 

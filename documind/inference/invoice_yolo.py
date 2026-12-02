@@ -12,6 +12,7 @@ top to bottom. A field that is printed once keeps its most confident box.
 from __future__ import annotations
 
 import os
+import threading
 from pathlib import Path
 
 import numpy as np
@@ -23,6 +24,13 @@ MODEL_PATH = Path(os.getenv("INVOICE_MODEL_PATH", MODELS_DIR / "invoices_yolo.pt
 CONF = float(os.getenv("INVOICE_YOLO_CONF", "0.25"))
 BLOCKS = ("ADDRESS", "NOTE", "BUYER", "SEND_TO", "WORDS", "TERMS", "DESCRIPTION")     # text blocks: read whole, joined when split over several boxes
 _model = None
+
+_lock = threading.Lock()          # one shared YOLO instance: Ultralytics models are not safe to call from two threads at once
+
+
+def _predict(model, *args, **kwargs):
+    with _lock:
+        return model.predict(*args, **kwargs)
 
 
 def kind_of(label: str) -> str | None:
@@ -51,21 +59,22 @@ def model_available(path: Path | None = None) -> bool:
 
 def load_model(path: Path | None = None):
     global _model
-    path = Path(path or MODEL_PATH)
-    if _model is None:
-        try:
-            from ultralytics import YOLO
-        except ImportError:
-            raise SystemExit("Ultralytics is not installed. Run:  pip install -r requirements.txt")
-        if not path.exists():
-            raise SystemExit(f"{path} not found. Train it first:  python -m documind.data.prepare_invoices --fatura data/raw/FATURA  then  python -m documind.training.train_invoices")
-        _model = YOLO(str(path))
+    with _lock:
+        path = Path(path or MODEL_PATH)
+        if _model is None:
+            try:
+                from ultralytics import YOLO
+            except ImportError:
+                raise SystemExit("Ultralytics is not installed. Run:  pip install -r requirements.txt")
+            if not path.exists():
+                raise SystemExit(f"{path} not found. Train it first:  python -m documind.data.prepare_invoices --fatura data/raw/FATURA  then  python -m documind.training.train_invoices")
+            _model = YOLO(str(path))
     return _model
 
 
 def detect(model, img_bgr: np.ndarray, conf: float = CONF) -> list[tuple[str, list[float], float]]:
     """[(class_name, [x0, y0, x1, y1], confidence)] on a BGR picture (the coordinates are those of the picture)."""
-    r = model.predict(img_bgr, imgsz=int(model.overrides.get("imgsz", 1280)), conf=conf, verbose=False)[0]
+    r = _predict(model, img_bgr, imgsz=int(model.overrides.get("imgsz", 1280)), conf=conf, verbose=False)[0]
     return [(model.names[int(b.cls)], [float(v) for v in b.xyxy[0].tolist()], float(b.conf)) for b in r.boxes]
 
 

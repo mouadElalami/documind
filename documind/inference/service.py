@@ -9,6 +9,7 @@ add it to `EXTRACTORS`, and give it a CSV name in `CSV_NAMES`. The API and the w
 """
 from __future__ import annotations
 
+import threading
 from pathlib import Path
 
 from .export import rows_to_csv
@@ -24,6 +25,7 @@ TRAIN_CMD = {"invoice": "python -m documind.data.prepare_invoices --fatura data/
 class DocumentService:
     def __init__(self) -> None:
         self._invoice: FieldExtractor | None = None
+        self._invoice_lock = threading.Lock()                      # extract() is called from several API worker threads
 
     # ------------------------------------------------------------------ what is installed
     def available(self) -> dict[str, bool]:
@@ -41,7 +43,9 @@ class DocumentService:
 
     def invoice(self) -> FieldExtractor:
         if self._invoice is None:
-            self._invoice = FieldExtractor()                      # raises ModelNotFound with the command to train it
+            with self._invoice_lock:
+                if self._invoice is None:
+                    self._invoice = FieldExtractor()              # raises ModelNotFound with the command to train it
         return self._invoice
 
     def columns(self, doc_type: str) -> list[str]:

@@ -126,9 +126,22 @@ def _q_sqlite(sql: str, args: tuple):
         conn.close()
 
 
+def _getconn(pool: psycopg2.pool.ThreadedConnectionPool):
+    """A pooled connection. ThreadedConnectionPool raises PoolError at once when all PG_POOL_MAX are in use: wait up to
+    PG_POOL_WAIT seconds for one to come back, then report the database as busy (HTTP 503) instead of failing with a 500."""
+    deadline = time.monotonic() + float(os.getenv("PG_POOL_WAIT", "5"))
+    while True:
+        try:
+            return pool.getconn()
+        except psycopg2.pool.PoolError as exc:
+            if time.monotonic() >= deadline:
+                raise DatabaseUnavailable(f"The database is busy (all {pool.maxconn} connections in use); try again shortly.") from exc
+            time.sleep(0.05)
+
+
 def _q_pg(sql: str, args: tuple):
     pool = _pg_pool()
-    conn = pool.getconn()
+    conn = _getconn(pool)
     broken = False
     try:
         with conn.cursor(cursor_factory=psycopg2.extras.DictCursor) as cur:

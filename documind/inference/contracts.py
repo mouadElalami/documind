@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import threading
 import unicodedata
 from datetime import date as _date
 from pathlib import Path
@@ -32,6 +33,13 @@ from .receipts import _open_receipt_image, ocr_box
 
 MODEL_PATH = MODELS_DIR / "contracts_yolo.pt"
 _model = None
+
+_lock = threading.Lock()          # one shared YOLO instance: Ultralytics models are not safe to call from two threads at once
+
+
+def _predict(model, *args, **kwargs):
+    with _lock:
+        return model.predict(*args, **kwargs)
 
 FIELD_LABELS = {"title": "TITLE", "contract_number": "CONTRACT_NO", "contract_date": "CONTRACT_DATE", "lender_name": "LENDER", "borrower_name": "BORROWER",
                 "borrower_id": "BORROWER_ID", "borrower_address": "BORROWER_ADDRESS", "amount": "AMOUNT", "amount_words": "AMOUNT_WORDS", "interest_rate": "RATE",
@@ -100,14 +108,15 @@ def model_available(path: Path = MODEL_PATH) -> bool:
 
 def load_model(path: Path = MODEL_PATH):
     global _model
-    if _model is None:
-        if not Path(path).exists():
-            raise SystemExit(f"{path} not found. Train it first:  python -m documind.data.prepare_contracts  then  python -m documind.training.train_contracts")
-        try:
-            from ultralytics import YOLO
-        except ImportError:
-            raise SystemExit("Ultralytics is not installed in this environment. Run:  pip install -r requirements.txt")
-        _model = YOLO(str(path))
+    with _lock:
+        if _model is None:
+            if not Path(path).exists():
+                raise SystemExit(f"{path} not found. Train it first:  python -m documind.data.prepare_contracts  then  python -m documind.training.train_contracts")
+            try:
+                from ultralytics import YOLO
+            except ImportError:
+                raise SystemExit("Ultralytics is not installed in this environment. Run:  pip install -r requirements.txt")
+            _model = YOLO(str(path))
     return _model
 
 
@@ -269,7 +278,7 @@ def extract_contract_bytes(data: bytes, filename: str = "contract", conf: float 
     dets, notes = [], []
     try:
         model = model or load_model()
-        r = model.predict(img, imgsz=int(model.overrides.get("imgsz", 1280)), conf=conf, verbose=False)[0]
+        r = _predict(model, img, imgsz=int(model.overrides.get("imgsz", 1280)), conf=conf, verbose=False)[0]
         dets = [(model.names[int(b.cls)], b.xyxy[0].tolist(), float(b.conf)) for b in r.boxes]
     except SystemExit:                                            # no trained detector / no ultralytics: the text reader below still works
         notes.append({"code": "detector_missing", "message": "The contract detector is not installed: the contract was read from its text only."})

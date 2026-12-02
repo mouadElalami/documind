@@ -56,6 +56,8 @@ OCR_PSM = int(os.getenv("OCR_PSM", "6"))
 # ---------------------------------------------------------------- model / API
 BACKGROUND_LABEL = "O"          # words that belong to no annotated field
 MAX_UPLOAD_MB = int(os.getenv("MAX_UPLOAD_MB", "20"))
+# Extractions the API runs at the same time (each one is CPU-heavy OCR); requests over the cap wait their turn.
+MAX_CONCURRENT_EXTRACTIONS = int(os.getenv("MAX_CONCURRENT_EXTRACTIONS", "2"))
 PDF_DPI = int(os.getenv("PDF_DPI", "300"))
 # A sign-in token stops working this many days after it was issued (0 = never expires).
 SESSION_TTL_DAYS = float(os.getenv("SESSION_TTL_DAYS", "30"))

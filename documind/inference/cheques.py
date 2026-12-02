@@ -19,6 +19,7 @@ import argparse
 import difflib
 import json
 import re
+import threading
 import unicodedata
 from datetime import date as _date
 from pathlib import Path
@@ -31,6 +32,13 @@ from .receipts import DATE_RE, _open_receipt_image, ocr_box
 
 MODEL_PATH = MODELS_DIR / "cheques_yolo.pt"
 _model = None
+
+_lock = threading.Lock()          # one shared YOLO instance: Ultralytics models are not safe to call from two threads at once
+
+
+def _predict(model, *args, **kwargs):
+    with _lock:
+        return model.predict(*args, **kwargs)
 
 FIELD_LABELS = {"bank_name": "BANK", "cheque_number": "CHEQUE_NO", "amount_words": "AMOUNT_WORDS", "payee": "PAYEE", "amount_digits": "AMOUNT", "place": "PLACE",
                 "date": "DATE", "signature": "SIGNATURE", "account_number": "ACCOUNT_NO", "micr_line": "MICR"}
@@ -183,14 +191,15 @@ def model_available(path: Path = MODEL_PATH) -> bool:
 
 def load_model(path: Path = MODEL_PATH):
     global _model
-    if _model is None:
-        if not Path(path).exists():
-            raise SystemExit(f"{path} not found. Train it first:  python -m documind.data.prepare_cheques  then  python -m documind.training.train_cheques")
-        try:
-            from ultralytics import YOLO
-        except ImportError:
-            raise SystemExit("Ultralytics is not installed in this environment. Run:  pip install -r requirements.txt")
-        _model = YOLO(str(path))
+    with _lock:
+        if _model is None:
+            if not Path(path).exists():
+                raise SystemExit(f"{path} not found. Train it first:  python -m documind.data.prepare_cheques  then  python -m documind.training.train_cheques")
+            try:
+                from ultralytics import YOLO
+            except ImportError:
+                raise SystemExit("Ultralytics is not installed in this environment. Run:  pip install -r requirements.txt")
+            _model = YOLO(str(path))
     return _model
 
 
@@ -393,7 +402,7 @@ def extract_cheque_bytes(data: bytes, filename: str = "cheque", conf: float = 0.
     dets, notes = [], []
     try:
         model = model or load_model()
-        r = model.predict(img, imgsz=int(model.overrides.get("imgsz", 1280)), conf=conf, verbose=False)[0]
+        r = _predict(model, img, imgsz=int(model.overrides.get("imgsz", 1280)), conf=conf, verbose=False)[0]
         dets = [(model.names[int(b.cls)], b.xyxy[0].tolist(), float(b.conf)) for b in r.boxes]
     except SystemExit:                                            # no trained detector / no ultralytics: the layout reader below still works
         notes.append({"code": "detector_missing", "message": "The cheque detector is not installed: the cheque was read from its layout only."})

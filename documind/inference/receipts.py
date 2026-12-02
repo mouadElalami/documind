@@ -20,6 +20,7 @@ import json
 import math
 import os
 import re
+import threading
 from pathlib import Path
 
 from PIL import Image, ImageOps
@@ -35,6 +36,13 @@ TIME_RE = re.compile(r"\d{1,2}\s?[:hH]\s?\d{2}(?:\s?:\s?\d{2})?")
 PHONE_RE = re.compile(r"\+?\d[\d .\-]{6,}\d")
 QTY_RE = re.compile(r"\d+")
 _model = None
+
+_lock = threading.Lock()          # one shared YOLO instance: Ultralytics models are not safe to call from two threads at once
+
+
+def _predict(model, *args, **kwargs):
+    with _lock:
+        return model.predict(*args, **kwargs)
 
 # class name in the model -> the name used here (generate_receipts.py names on the left, the older 5-class names too)
 ALIASES = {"store_name": "store", "store": "store", "address": "address", "phone": "phone", "date": "date", "time": "time", "receipt_number": "receipt_no",
@@ -237,21 +245,22 @@ def fields_from_boxes(img: Image.Image, dets: list[tuple], lang: str | None = No
 
 def load_model(path: Path = MODEL_PATH):
     global _model
-    if _model is None:
-        try:
-            from ultralytics import YOLO
-        except ImportError:
-            raise SystemExit("Ultralytics is not installed. Run:  pip install -r requirements.txt")
-        if not Path(path).exists():
-            raise SystemExit(f"{path} not found. Train it first:  python -m documind.training.train_receipts")
-        _model = YOLO(str(path))
+    with _lock:
+        if _model is None:
+            try:
+                from ultralytics import YOLO
+            except ImportError:
+                raise SystemExit("Ultralytics is not installed. Run:  pip install -r requirements.txt")
+            if not Path(path).exists():
+                raise SystemExit(f"{path} not found. Train it first:  python -m documind.training.train_receipts")
+            _model = YOLO(str(path))
     return _model
 
 
 def read_receipt(path, conf: float = 0.25, lang: str | None = None, model=None) -> dict:
     model = model or load_model()
     img = Image.open(path).convert("RGB")
-    r = model.predict(str(path), imgsz=int(model.overrides.get("imgsz", 960)), conf=conf, verbose=False)[0]
+    r = _predict(model, str(path), imgsz=int(model.overrides.get("imgsz", 960)), conf=conf, verbose=False)[0]
     dets = [(model.names[int(b.cls)], b.xyxy[0].tolist(), float(b.conf)) for b in r.boxes]
     return fields_from_boxes(img, dets, lang)
 
@@ -298,7 +307,7 @@ def extract_receipt_bytes(data: bytes, filename: str = "receipt", conf: float = 
     dets, notes = [], []
     try:
         model = model or load_model()
-        r = model.predict(img, imgsz=int(model.overrides.get("imgsz", 960)), conf=conf, verbose=False)[0]
+        r = _predict(model, img, imgsz=int(model.overrides.get("imgsz", 960)), conf=conf, verbose=False)[0]
         dets = [(model.names[int(b.cls)], b.xyxy[0].tolist(), float(b.conf)) for b in r.boxes]
     except SystemExit:
         notes.append({"code": "detector_missing", "message": "The receipt detector is not installed: the receipt was read from its text only."})

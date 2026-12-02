@@ -1,10 +1,16 @@
 """FastAPI backend.   Run:  uvicorn documind.api.main:app --reload --port 8000   (docs: http://localhost:8000/docs)"""
 from __future__ import annotations
 
+import asyncio
 import io
 import time
+import weakref
 import zipfile
 from contextlib import asynccontextmanager
+
+import anyio
+import anyio.to_thread
+from starlette.concurrency import run_in_threadpool
 
 from fastapi import Depends, FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
@@ -13,7 +19,7 @@ from pathlib import Path
 from fastapi.responses import RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from ..config import MAX_UPLOAD_MB
+from ..config import MAX_CONCURRENT_EXTRACTIONS, MAX_UPLOAD_MB
 from ..inference.extractor import ModelNotFound
 from ..inference.service import CSV_NAMES, DocumentService
 from . import accounts
@@ -64,6 +70,24 @@ def _run(data: bytes, filename: str, doc_type: str) -> dict:
         raise HTTPException(status_code=503, detail=str(exc))
 
 
+# Extraction is 6-32 s of CPU-bound OCR. It runs in a worker thread so the event loop keeps answering (/health, history, sign-in),
+# and at most MAX_CONCURRENT_EXTRACTIONS run at once: the others wait their turn on the event loop, without holding a thread.
+# One limiter per event loop (anyio primitives belong to the loop that created them; tests start several loops).
+_limiters: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, anyio.CapacityLimiter]" = weakref.WeakKeyDictionary()
+
+
+def _extraction_limiter() -> anyio.CapacityLimiter:
+    loop = asyncio.get_running_loop()
+    lim = _limiters.get(loop)
+    if lim is None:
+        lim = _limiters[loop] = anyio.CapacityLimiter(max(1, MAX_CONCURRENT_EXTRACTIONS))
+    return lim
+
+
+async def _run_off_loop(data: bytes, filename: str, doc_type: str) -> dict:
+    return await anyio.to_thread.run_sync(_run, data, filename, doc_type, limiter=_extraction_limiter())
+
+
 @app.get("/health")
 def health():
     av = _service.available()
@@ -101,10 +125,10 @@ async def extract(file: UploadFile = File(...), format: str = Query("json", patt
     data = await read_upload(file)
     t0 = time.perf_counter()
     try:
-        result = _run(data, file.filename or "document", doc_type)
+        result = await _run_off_loop(data, file.filename or "document", doc_type)
     except ValueError as exc:
         raise HTTPException(422, str(exc))
-    accounts.save_history(user, result, int((time.perf_counter() - t0) * 1000), data)
+    await run_in_threadpool(accounts.save_history, user, result, int((time.perf_counter() - t0) * 1000), data)       # database write: off the loop too
     if format == "csv":
         return Response(_service.to_csv(result["doc_type"], [result]), media_type="text/csv; charset=utf-8",
                         headers={"Content-Disposition": f'attachment; filename="{CSV_NAMES[result["doc_type"]]}"'})
@@ -119,7 +143,7 @@ async def extract_batch(files: list[UploadFile] = File(...), format: str = Query
     results, errors = [], []
     for f in files:
         try:
-            results.append(_run(await read_upload(f), f.filename or "document", doc_type))
+            results.append(await _run_off_loop(await read_upload(f), f.filename or "document", doc_type))
         except (ValueError, HTTPException) as exc:
             errors.append({"file": f.filename, "error": getattr(exc, "detail", str(exc))})
     counts: dict[str, int] = {}
