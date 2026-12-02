@@ -7,7 +7,7 @@ import pytest
 from PIL import Image
 
 from documind.inference import invoice_yolo
-from documind.inference.extractor import FieldExtractor, ModelNotFound
+from documind.inference.extractor import FieldExtractor
 
 
 class FakeBox:
@@ -59,18 +59,20 @@ def test_extractor_uses_the_detector_and_reports_its_fields(monkeypatch):
     assert {f["label"]: f["text"] for f in r["fields"]}["NUMBER"] == "A-77" and r["size"] == [500, 600]
 
 
-def test_extractor_without_detector_file_explains_how_to_train_it(monkeypatch):
+def test_extractor_without_detector_file_reads_with_the_rules(monkeypatch):
+    """models/ is not in git: a fresh clone has no invoices_yolo.pt. The rules read the invoice, nothing is detected."""
     monkeypatch.setattr(invoice_yolo, "model_available", lambda path=None: False)
-    with pytest.raises(ModelNotFound, match="train_invoices"):
-        FieldExtractor()
+    monkeypatch.setattr(invoice_yolo, "load_model", lambda path=None: pytest.fail("no model file: nothing to load"))
+    ex = FieldExtractor()
+    assert ex.yolo is None and ex.classes == [] and ex.meta["backend"] == "rules" and "TOTAL" in ex.columns
 
 
-def test_invoice_is_available_as_soon_as_the_detector_file_exists(monkeypatch, tmp_path):
-    """The screen said "invoice model not installed" while models/invoices_yolo.pt existed: availability must look at the detector file only."""
+def test_invoice_is_available_with_or_without_the_detector_file(monkeypatch, tmp_path):
+    """The rules read invoices without the detector, so the invoice type is always available."""
     from documind.inference.service import DocumentService
     pt = tmp_path / "invoices_yolo.pt"
     monkeypatch.setattr(invoice_yolo, "MODEL_PATH", pt)
-    assert DocumentService().available()["invoice"] is False
+    assert DocumentService().available()["invoice"] is True
     pt.write_bytes(b"x")
     assert DocumentService().available()["invoice"] is True
 

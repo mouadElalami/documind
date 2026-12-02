@@ -29,9 +29,8 @@ class DocumentService:
 
     # ------------------------------------------------------------------ what is installed
     def available(self) -> dict[str, bool]:
-        from . import invoice_yolo
-        return {
-            "invoice": invoice_yolo.model_available(),
+        return {                                                  # every type has a rules reader: no model file is required
+            "invoice": True,
             "receipt": True,
             "cheque": True,
             "contract": True,
@@ -45,7 +44,7 @@ class DocumentService:
         if self._invoice is None:
             with self._invoice_lock:
                 if self._invoice is None:
-                    self._invoice = FieldExtractor()              # raises ModelNotFound with the command to train it
+                    self._invoice = FieldExtractor()              # uses the detector when models/invoices_yolo.pt exists
         return self._invoice
 
     def columns(self, doc_type: str) -> list[str]:

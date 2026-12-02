@@ -34,14 +34,19 @@ def split_invalid_fields(fields: list[dict]) -> tuple[list[dict], list[dict]]:
 
 class FieldExtractor:
     def __init__(self, lang: str | None = None, psm: int | None = None) -> None:
-        """The invoice fields come from the YOLO detector (models/invoices_yolo.pt), like receipts, cheques and contracts; the line items from the rules reader."""
-        if not invoice_yolo.model_available():
-            raise ModelNotFound(f"Invoice detector not found: {invoice_yolo.MODEL_PATH}. Train it: python -m documind.data.prepare_invoices --fatura data/raw/FATURA, "
-                                "then python -m documind.training.train_invoices")
-        self.yolo = invoice_yolo.load_model()
-        self.classes: list[str] = [str(n).upper() for _, n in sorted(self.yolo.names.items())]
+        """The invoice fields come from the YOLO detector (models/invoices_yolo.pt) when it is installed, and from the label rules
+        (fieldrules / postprocess) for everything it does not give; the line items from the rules reader. Without the detector
+        file (models/ is not in git) the rules alone read the invoice, like receipts, cheques and contracts, and the result says so."""
+        self.yolo = None
+        if invoice_yolo.model_available():
+            try:
+                self.yolo = invoice_yolo.load_model()
+            except SystemExit:                                       # ultralytics not installed: the rules still work
+                self.yolo = None
+        self.classes: list[str] = [str(n).upper() for _, n in sorted(self.yolo.names.items())] if self.yolo is not None else []
         self.schema: list[str] = list(fieldrules.INVOICE_SCHEMA)     # every field an invoice can have, whatever the detector learned
-        self.meta: dict = {"backend": "yolo", "model": str(invoice_yolo.MODEL_PATH), "imgsz": int(self.yolo.overrides.get("imgsz", 1280))}
+        self.meta: dict = ({"backend": "yolo", "model": str(invoice_yolo.MODEL_PATH), "imgsz": int(self.yolo.overrides.get("imgsz", 1280))}
+                           if self.yolo is not None else {"backend": "rules", "model": None})
         self.lang = lang or OCR_LANG        # not the language saved at training time (FATURA = "eng"): French invoices need "eng+fra"
         self.psm = psm or OCR_PSM
         self.rules_psm = int(os.getenv("RULES_PSM", "4"))   # the table / totals rules read the page with psm 4 (columns)
@@ -146,7 +151,10 @@ class FieldExtractor:
                 words = reconstruct.reconstruct_words(prep.image, words, prep.scale)      # Stage B: re-read by the trained recognizer, canonical spelling
         # one box per field (like the receipts, cheques, contracts), each box read by the OCR engines
         from PIL import Image
-        det_fields = invoice_yolo.fields_from_dets(Image.fromarray(img[:, :, ::-1].copy()), invoice_yolo.detect(self.yolo, img), page, self.lang)
+        if self.yolo is None or native_words is not None:     # no detector, or a digital PDF page: its text layer is exact, the rules read it
+            det_fields = []
+        else:
+            det_fields = invoice_yolo.fields_from_dets(Image.fromarray(img[:, :, ::-1].copy()), invoice_yolo.detect(self.yolo, img), page, self.lang)
         for f in det_fields:                                     # VENDOR / INVOICE_NUMBER of some models -> SELLER_NAME / NUMBER
             f["label"] = fieldrules.canonical_label(f["label"])
         fields, rejected = split_invalid_fields(det_fields)       # a reading that cannot be right does not block the rules
@@ -208,6 +216,8 @@ class FieldExtractor:
                                  f"Small image ({p['size'][0]}x{p['size'][1]} px): digits in the table can be misread at this size. "
                                  "A larger photo, or the original PDF, reads more reliably."})
                 break
+        if self.yolo is None:                                    # first in the list, added after the quality checks above (they look at `not warnings`)
+            warnings.insert(0, {"code": "detector_missing", "message": "The invoice detector is not installed: the invoice was read from its text only."})
         chk = next((p["items_check"] for p in pages if p.get("items_check")), {})
         if items and chk.get("matches_subtotal") is False:
             warnings.append({"code": "items_mismatch", "message":
