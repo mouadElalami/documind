@@ -282,25 +282,49 @@ def _open_receipt_image(data: bytes, filename: str) -> tuple[Image.Image, int]:
 
 def extract_receipt_bytes(data: bytes, filename: str = "receipt", conf: float = 0.25, lang: str | None = None, model=None) -> dict:
     """Picture / PDF bytes -> the same kind of dict as FieldExtractor.extract_bytes (fields, items, row), plus doc_type and columns."""
+    is_pdf = filename.lower().endswith(".pdf") or data[:5] == b"%PDF-"
     img, n_pages = _open_receipt_image(data, filename)
+    native_words = None
+    if is_pdf:
+        from ..preprocessing import extract_pdf_native_words
+        native_pages = extract_pdf_native_words(data, PDF_DPI)
+        native_words = native_pages[0] if native_pages else None
     orig_w, orig_h = img.width, img.height                                        # the ORIGINAL picture: the screen draws the boxes on it
     canon = None
     from ..ocr import reconstruct
-    if reconstruct.pages_active():
+    if native_words is None and reconstruct.pages_active():
         from ..preprocessing import canonicalize_pil
         img, canon = canonicalize_pil(img, "receipt")                                   # Stage A: the page cut out, upright, evenly lit
-    model = model or load_model()
-    r = model.predict(img, imgsz=int(model.overrides.get("imgsz", 960)), conf=conf, verbose=False)[0]
-    dets = [(model.names[int(b.cls)], b.xyxy[0].tolist(), float(b.conf)) for b in r.boxes]
+    dets, notes = [], []
+    try:
+        model = model or load_model()
+        r = model.predict(img, imgsz=int(model.overrides.get("imgsz", 960)), conf=conf, verbose=False)[0]
+        dets = [(model.names[int(b.cls)], b.xyxy[0].tolist(), float(b.conf)) for b in r.boxes]
+    except SystemExit:
+        notes.append({"code": "detector_missing", "message": "The receipt detector is not installed: the receipt was read from its text only."})
     got = fields_from_boxes(img, dets, lang)
+    core = ("store", "date", "total")
+    if not dets or any(k not in got for k in core) or not got.get("items"):
+        try:
+            from .receipt_text import read_receipt_text
+            fb = read_receipt_text(img, lang, native_words=native_words if canon is None else None)
+            for k, fv in fb.get("fields", {}).items():
+                if k not in got or not (got[k].get("value") or got[k].get("raw_text")):
+                    got[k] = fv
+            if not got.get("items") and fb.get("items"):
+                got["items"] = fb["items"]
+        except Exception as exc:
+            import logging
+            logging.getLogger("documind").exception("receipt text reading failed")
+            notes.append({"code": "text_reading_failed", "message": f"The second reading of the receipt (from its text) failed: {type(exc).__name__}: {str(exc)[:200]}"})
     fields = [{"label": FIELD_LABELS.get(k, k.upper()), "text": v["value"] or v["raw_text"], "confidence": v["box_confidence"], "bbox": v["bbox"], "page": 1,
-               "source": "detector"} for k, v in got.items() if k != "items" and (v["value"] or v["raw_text"])]
+               "source": v.get("source", "detector")} for k, v in got.items() if k != "items" and (v["value"] or v["raw_text"])]
     fields.sort(key=lambda f: (f["bbox"][1], f["bbox"][0]))
     items = [{"description": it["description"], "qty": it["qty"], "amount": it["amount"], "confidence": it["box_confidence"], "bbox": it["bbox"], "page": 1}
              for it in got["items"] if it["description"] or it["amount"]]
     if canon is not None:
         canon.map_back(fields, items)                     # boxes back on the original picture
-    warnings = []
+    warnings = list(notes)
     if not fields:
         warnings.append({"code": "nothing_found", "message": "No store, date or total was detected. Is this really a receipt? Try the invoice type, or a sharper photo."})
     if n_pages > 1:

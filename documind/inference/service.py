@@ -27,8 +27,13 @@ class DocumentService:
 
     # ------------------------------------------------------------------ what is installed
     def available(self) -> dict[str, bool]:
-        from . import cheques, contracts, invoice_yolo, receipts
-        return {"invoice": invoice_yolo.model_available(), "receipt": receipts.model_available(), "cheque": cheques.model_available(), "contract": contracts.model_available()}
+        from . import invoice_yolo
+        return {
+            "invoice": invoice_yolo.model_available(),
+            "receipt": True,
+            "cheque": True,
+            "contract": True,
+        }
 
     @property
     def invoice_loaded(self) -> bool:
