@@ -1,12 +1,21 @@
-# DocuMind - ONE requirements file for everything (API, models, receipt / cheque / contract detectors, OCR training, Streamlit front end).
+# DocuMind - base requirements: API, accounts database, detectors, OCR (Tesseract), Streamlit front end.
 #   pip install -r requirements.txt
-# Install it in the environment that has the GPU build of PyTorch (e.g. pytorch_gpu): ultralytics and transformers use that PyTorch.
+# Optional extras (each one starts with -r requirements.txt):
+#   requirements-handwriting.txt   TrOCR handwriting / printed-text recognizer (transformers); without it handwriting is read by Tesseract
+#   requirements-dev.txt           the test suite (pytest)
+# Install it in the environment that has the GPU build of PyTorch (e.g. pytorch_gpu): ultralytics (and transformers) use that PyTorch.
 # Not a pip package: the Tesseract program itself (Windows: https://github.com/UB-Mannheim/tesseract/wiki, then set TESSERACT_CMD if it is not on the PATH).
 
 # ---- API server and the invoice model
 fastapi>=0.110
 uvicorn[standard]>=0.29
 python-multipart>=0.0.9
+# imported directly by documind/api (fastapi installs them too)
+anyio>=4.16.0
+starlette>=1.10.0
+pydantic>=2.14.4
+# accounts / history database: PostgreSQL (the default backend, DOCUMIND_DB=postgres)
+psycopg2-binary>=2.9.13
 numpy>=1.26
 pandas>=2.1
 pytesseract>=0.3.10
@@ -22,18 +31,9 @@ opencv-python>=4.9
 ultralytics
 matplotlib
 
-# ---- OCR training (documind.training.train_ocr) and the trained recognizer used next to Tesseract
-# NOTE: tokenizers 0.20.3 is a source build and currently only builds with maturin; pin to the last binary wheel that satisfies <0.21 when building locally.
-# On wheels-only installs, tokenizers 0.21.6 satisfies '>=0.20.3,<0.22' via a binary wheel (no rebuild).
-tokenizers>=0.20.3,<0.22 ; python_version >= "3.13"
-tokenizers<0.21,>=0.20.3 ; python_version < "3.13" ; markers != "platform_system == 'Windows'"
-
-# ---- Streamlit front end (streamlit_app.py); altair, used by its dashboard chart, comes with it
+# ---- Streamlit front end (streamlit_app.py)
 streamlit>=1.30
+altair>=6.3.0                 # the dashboard chart (documind/ui/views.py)
 requests                    # the "API server" mode of the front end
 
-# ---- only to run the tests (pytest tests/): uncomment if you want them
-# pytest
-# httpx
-# nbformat
-# ipython
+# ---- tests: pip install -r requirements-dev.txt

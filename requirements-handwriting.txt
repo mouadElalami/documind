@@ -1,0 +1,13 @@
+# DocuMind - optional TrOCR recognizer (handwriting on cheques / contracts, DOCUMIND_RECONSTRUCT=on, python -m documind.training.train_ocr).
+#   pip install -r requirements-handwriting.txt      then, once, with internet access:  python -m documind.ocr.handwriting  (~1.3 GB model)
+# Without these packages the app still works: handwriting is read by Tesseract alone (a warning says so).
+-r requirements.txt
+
+# tokenizers is a Rust package: never build it from source, use the published wheels.
+--only-binary tokenizers
+
+torch>=2.15.0                 # normally already installed by ultralytics; use your GPU build of PyTorch
+# The TrOCR code (documind/ocr/trocr.py) was written against transformers 4.x; tokenizers < 0.22 keeps pip on that line
+# (with no cap pip picks transformers 5.x, which this code has never been run with).
+transformers>=4.45,<5
+tokenizers>=0.20.3,<0.22

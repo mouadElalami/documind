@@ -76,7 +76,7 @@ def test_missing_handwriting_model_is_reported_in_the_result(monkeypatch):
     monkeypatch.delenv("DOCUMIND_HANDWRITING", raising=False)
     monkeypatch.delenv("DOCUMIND_OCR", raising=False)
     w = handwriting.unavailable_warning()
-    assert w["code"] == "handwriting_unavailable" and "torch" in w["message"] and "documind.ocr.handwriting" in w["message"] and "pip install -r requirements.txt" in w["message"]
+    assert w["code"] == "handwriting_unavailable" and "torch" in w["message"] and "documind.ocr.handwriting" in w["message"] and "pip install -r requirements-handwriting.txt" in w["message"]
     monkeypatch.setattr(handwriting, "get_engine", lambda: object())
     assert handwriting.unavailable_warning() is None
     monkeypatch.setattr(handwriting, "get_engine", lambda: None)

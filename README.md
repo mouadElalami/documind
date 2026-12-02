@@ -38,8 +38,11 @@ documind_backend/
 2. Tesseract OCR program  
    Windows: https://github.com/UB-Mannheim/tesseract/wiki (then put its path in `.env`)  
    Ubuntu: `sudo apt install tesseract-ocr tesseract-ocr-fra`
-3. `python -m venv .venv`, activate it, then `pip install -r requirements.txt`
-4. Copy `.env.example` to `.env` and set `TESSERACT_CMD` (Windows).
+3. `python -m venv .venv`, activate it, then `pip install -r requirements.txt` (API, PostgreSQL driver, detectors, Streamlit)
+   * optional, handwriting / TrOCR: `pip install -r requirements-handwriting.txt` (transformers; without it handwriting is read by Tesseract)
+   * to run the tests: `pip install -r requirements-dev.txt` (pytest)
+4. Copy `.env.example` to `.env` and set `TESSERACT_CMD` (Windows) and the PostgreSQL settings (`PGHOST`, `PGDATABASE`, `PGUSER`, `PGPASSWORD`),
+   or `DOCUMIND_DB=sqlite` to keep the accounts in a local file instead.
 
 ## Run (all commands from the project root)
 **Invoices with FATURA (YOLO detector)**
@@ -69,7 +72,7 @@ python -m documind.inference.cli invoice1.jpg scan.pdf -o result.csv
 ```
 API: `POST /extract?format=json|csv&doc_type=auto|invoice|receipt` (one file), `POST /extract/batch` (many files -> one CSV per document type), `GET /health`, `GET /model`.
 
-**Tests**: `pytest -q` (unit tests) - the end-to-end test needs Tesseract.
+**Tests**: `pip install -r requirements-dev.txt`, then `pytest -q` (unit tests) - the end-to-end test needs Tesseract.
 
 ### Receipts (YOLO detector)
 
@@ -146,7 +149,7 @@ borrower 15/16, IBAN 12/16 (long digit strings: the IBAN length check and the pa
 The detectors say WHERE a value is, the OCR says WHAT is written there. Tesseract is general-purpose: it drops accents, mixes 0 / 9 / 8, loses
 capitals and handwriting. This module fine-tunes a recognition model (TrOCR) on text-line crops cut out of **receipts**, **cheques**, **contracts** and **FATURA**.
 ```
-pip install -r requirements.txt                         # transformers, sentencepiece, accelerate (next to your GPU build of PyTorch)
+pip install -r requirements-handwriting.txt             # transformers (next to your GPU build of PyTorch)
 python -m documind.data.prepare_ocr                         # STEP 1: crops + transcriptions -> data/processed/ocr_crops ; prints Tesseract's score (the number to beat)
 python -m documind.training.train_ocr --smoke               # 1 minute: checks that everything runs
 python -m documind.training.train_ocr                       # STEP 2: fine-tune microsoft/trocr-small-printed, 4 epochs, best epoch -> models/ocr_trocr
@@ -199,7 +202,7 @@ The dataset and the trained models are not touched.
 | B. words | `documind/ocr/reconstruct.py` | a pretrained OCR model (`microsoft/trocr-base-printed`, or your `models/ocr_trocr` if you trained it) re-reads the doubtful chunks Tesseract found (same `ensemble.choose` rules), then one canonical spelling (`2O25` -> `2025`) |
 | C. preview | `render_clean()` | redraws the words on a clean page, to look at what was read |
 
-The first upload downloads the pretrained model once (~1.3 GB, needs `pip install -r requirements.txt`); then it is cached. Without torch or internet the step falls back to Tesseract alone with a warning.
+The first upload downloads the pretrained model once (~1.3 GB, needs `pip install -r requirements-handwriting.txt`); then it is cached. Without torch or internet the step falls back to Tesseract alone with a warning.
 
 ```powershell
 python -m documind.ocr.reconstruct photo.jpg --doc receipt      # look at it: reports/reconstruct has the rectified page, the rebuilt page, words.json
@@ -214,7 +217,7 @@ Measure the gain on your own files: `python -m documind.training.compare_reconst
 ### Front end with Streamlit (sign in, dashboard, history, profile)
 
 ```
-pip install -r requirements-streamlit.txt
+pip install -r requirements.txt
 streamlit run streamlit_app.py                     # opens http://localhost:8501
 ```
 A dark, animated interface (gradient background, a document being scanned on the sign-in page, count-up numbers, confidence rings, a reading animation; CSS only: no CDN, no font to

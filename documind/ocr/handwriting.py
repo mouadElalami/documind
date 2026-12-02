@@ -58,7 +58,7 @@ def get_engine():
             except Exception as exc:                              # no torch / no transformers / offline and not downloaded yet
                 _error = f"{type(exc).__name__}: {str(exc)[:140]}"
                 if m == "on":
-                    raise SystemExit(f"DOCUMIND_HANDWRITING=on but {MODEL} could not be loaded ({type(exc).__name__}: {exc}). pip install -r requirements.txt, and run once with internet access.")
+                    raise SystemExit(f"DOCUMIND_HANDWRITING=on but {MODEL} could not be loaded ({type(exc).__name__}: {exc}). pip install -r requirements-handwriting.txt, and run once with internet access.")
                 warnings.warn(f"Handwriting recognizer '{MODEL}' could not be loaded ({type(exc).__name__}: {exc}): handwriting will be read by Tesseract only. {_fix_hint()}", stacklevel=2)
     return _engine
 
@@ -95,7 +95,7 @@ def _fix_hint() -> str:
     """The exact commands, for the Python that is running right now (the one Streamlit / uvicorn uses may not be the one pip installed into)."""
     py = sys.executable or "python"
     if "No module named" in _error:
-        return f'Install it into THIS Python: "{py}" -m pip install -r requirements.txt   then, once, with internet access: "{py}" -m documind.ocr.handwriting'
+        return f'Install it into THIS Python: "{py}" -m pip install -r requirements-handwriting.txt   then, once, with internet access: "{py}" -m documind.ocr.handwriting'
     return f'Check it with: "{py}" -m documind.ocr.handwriting (first use downloads ~1.3 GB, so it needs internet access)'
 
 

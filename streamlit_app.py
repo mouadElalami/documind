@@ -1,6 +1,6 @@
 """DocuMind - the Streamlit front end: sign in / create account, dashboard, read documents, history, profile.
 
-    pip install -r requirements-streamlit.txt
+    pip install -r requirements.txt
     streamlit run streamlit_app.py                    # opens http://localhost:8501
 
 Drop invoices, receipts, cheques and loan contracts: the page finds the type (or you choose it), reads the fields, shows them on the picture, lists the

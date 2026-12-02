@@ -1,0 +1,5 @@
+# DocuMind - everything needed to run the test suite:  pip install -r requirements-dev.txt   then   pytest -q
+-r requirements.txt
+
+pytest>=9.2.0
+httpx>=0.28.1                 # used by fastapi.testclient.TestClient (the API tests)

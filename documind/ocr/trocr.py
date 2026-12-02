@@ -104,7 +104,7 @@ def pretrained_engine():
             except Exception as exc:                                                   # no torch / transformers, no internet and no cache: Tesseract alone
                 import warnings
                 warnings.warn(f"pretrained OCR model {PRETRAINED!r} not available ({type(exc).__name__}: {exc}); Tesseract alone. "
-                              "Install: pip install -r requirements.txt (in the environment with PyTorch)", stacklevel=2)
+                              "Install: pip install -r requirements-handwriting.txt (in the environment with PyTorch)", stacklevel=2)
     return _pre_engine
 
 
@@ -126,5 +126,5 @@ def get_engine(model_dir: Path = MODEL_DIR):
                     _engine = TrOCRRecognizer(model_dir)
                 except ImportError as exc:
                     if strict:
-                        raise SystemExit(f"DOCUMIND_OCR={mode} but a package is missing ({exc}). Run: pip install -r requirements-ocr.txt")
+                        raise SystemExit(f"DOCUMIND_OCR={mode} but a package is missing ({exc}). Run: pip install -r requirements-handwriting.txt")
     return _engine if _engine is not None else pretrained_engine()

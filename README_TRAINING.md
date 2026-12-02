@@ -37,7 +37,7 @@ Tesseract and the **pretrained** OCR model (downloaded automatically).
 
 ```powershell
 conda activate pytorch_gpu                                   # your environment with the GPU build of PyTorch
-pip install -r requirements.txt                              # YOLO (ultralytics), OCR (transformers), API, UI ...
+pip install -r requirements-handwriting.txt                  # YOLO (ultralytics), OCR (transformers), API, UI ... (includes requirements.txt)
 copy .env.example .env                                       # then edit .env (see below)
 ```
 
