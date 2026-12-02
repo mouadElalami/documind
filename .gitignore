@@ -12,3 +12,6 @@ reports/*
 data/*.db
 data/*.db-journal
 data/scans/
+
+# notes for the Claude chat assistant (local only)
+CHAT_CONTEXT.md
