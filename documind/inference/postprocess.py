@@ -655,7 +655,7 @@ def _check_items(items: list[dict], subtotal: float | None, total: float | None 
 # --------------------------------------------------------------------------- totals and key: value pairs
 def _key_of(text: str) -> str | None:
     """Label of an amount line, in English or French (accents are optional: the OCR often drops them)."""
-    t = text.lower()
+    t = re.sub(r"\b(total|montant|net)(ttc|tva|ht)\b", r"\1 \2", text.lower())     # the OCR glues them: "TOTAL TTC" -> "TOTALTTC"
     if re.search(r"sub[\s_-]?total\b|\bsous[\s_-]?total\b|\b(total|montant)\s+h\.?t\b|\bh\.?t\s*:", t): return "SUB_TOTAL"
     if re.search(r"\b(amount|balance)\s+due\b|\bdue\s+amount\b|\bbalance\b|\bnet\s+[àa]\s+payer\b|\breste\s+[àa]\s+payer\b|\bsolde\b|\bmontant\s+d[ûu]\b", t): return "AMOUNT_DUE"
     if re.search(r"\bdiscount\b|\bremise\b|\brabais\b|\br[ée]duction\b", t): return "DISCOUNT"
@@ -666,7 +666,7 @@ def _key_of(text: str) -> str | None:
     return None
 
 
-_TRIGGER = re.compile(r"^(sub[_-]?total|subtotal|sous[_-]?total|total|tax|taxe|tax:vat|vat|gst|tva|igst|cgst|sgst|discount|remise|rabais|balance|solde|reste|amount|montant|grand|net|shipping)\b", re.I)
+_TRIGGER = re.compile(r"^(sub[_-]?total|subtotal|sous[_-]?total|total(?:ttc|tva|ht)?|tax|taxe|tax:vat|vat|gst|tva|igst|cgst|sgst|discount|remise|rabais|balance|solde|reste|amount|montant(?:ttc|tva|ht)?|grand|net|shipping)\b", re.I)
 _GLUE = {"grand", "sub", "sous", "balance", "amount", "montant", "net", "reste", "total"}
 
 

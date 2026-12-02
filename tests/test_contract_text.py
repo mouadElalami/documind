@@ -59,6 +59,19 @@ def test_french_terms():
     assert f["first_payment_date"] == "12/04/2024" and f["iban"].startswith("MA64") and na == set()
 
 
+def test_loan_principal_is_not_the_banks_share_capital():
+    """The letterhead names the bank's share capital first: the credit amount is the one in the loan sentence."""
+    rows = [
+        "CONTRAT DE CREDIT AUTOMOBILE",
+        "Banque Nationale du Sud, etablissement de credit au capital de 824 174 000 MAD, immatricule au registre du commerce",
+        "Le preteur consent a l'Emprunteur un credit d'un montant en principal de 240 800,00 MAD (deux cent quarante mille huit cents dirhams).",
+        "Duree de 2 ans au taux annuel de 5,15 %",
+    ]
+    f, _ = _raw(rows)
+    assert f["amount"] == "240800.00 MAD"
+    assert f["amount_words"] == "deux cent quarante mille huit cents dirhams"
+
+
 def test_english_dates_durations_and_words_are_checked():
     assert contracts.parse_date_fr("November 14, 2026").isoformat() == "2026-11-14" and contracts.parse_date_fr("14 November 2026").isoformat() == "2026-11-14"
     assert contracts.parse_date_fr("2026-11-14").isoformat() == "2026-11-14" and contracts.parse_date_fr("12 mars 2022").isoformat() == "2022-03-12"

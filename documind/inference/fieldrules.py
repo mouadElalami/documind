@@ -20,6 +20,23 @@ _MONEY = r"[-(]?\d[\d  .,]*\d(?:\s?(?:%|[a-z]{1,4}\b))?"
 _ID = r"[a-z0-9][a-z0-9/_\-.]{2,}"
 _STOP_MONTH = ("jan", "feb", "fev", "mar", "apr", "avr", "may", "mai", "jun", "jui", "aug", "aou", "sep", "oct", "nov", "dec")
 
+# The invoice schema is FIXED HERE, not read from the detector. A detector can only predict the classes it was trained on, so taking the
+# CSV columns (and the fields the rules are allowed to look for) from the model silently dropped every field it had not learned:
+# the seller, its e-mail / web site, the amount in words, the payment terms, the IBAN, the buyer's tax id ... on every document.
+# The detector's boxes still win; the rules below only fill the labels the detector did not produce.
+INVOICE_SCHEMA = ["SELLER_NAME", "SELLER_ADDRESS", "SELLER_EMAIL", "SELLER_SITE", "TITLE", "NUMBER", "DATE", "DUE_DATE", "BUYER", "SEND_TO", "PO_NUMBER",
+                  "SUB_TOTAL", "TAX", "DISCOUNT", "TOTAL", "AMOUNT_DUE", "TOTAL_WORDS", "CURRENCY", "PAYMENT_DETAILS", "CONDITIONS", "NOTE",
+                  "GSTIN_SELLER", "GSTIN_BUYER", "GSTIN"]
+# the detector class names of other datasets / training runs -> the name used everywhere here (LAB, the CSV, the checks)
+LABEL_ALIASES = {"VENDOR": "SELLER_NAME", "SELLER": "SELLER_NAME", "SUPPLIER": "SELLER_NAME", "INVOICE_NUMBER": "NUMBER", "INVOICE_NO": "NUMBER",
+                 "INVOICE_DATE": "DATE", "SUBTOTAL": "SUB_TOTAL", "VAT": "TAX", "TOTAL_AMOUNT": "TOTAL", "AMOUNT": "TOTAL", "CUSTOMER": "BUYER", "CLIENT": "BUYER"}
+
+
+def canonical_label(label: str) -> str:
+    """A detector / rules label -> its one name in the schema (VENDOR and INVOICE_NUMBER keep their meaning)."""
+    up = (label or "").upper()
+    return LABEL_ALIASES.get(up, up)
+
 
 def _fch(c: str) -> str:
     """One character folded to lower-case ASCII, always ONE character (so a position in the folded text is a position in the original)."""
@@ -104,6 +121,38 @@ _CURRENCY_WORD = re.compile(r"dirhams?|dhs?|mad|euros?|eur|dollars?|usd|cents?|c
 def _is_label(f: str, ignore: tuple = ()) -> bool:
     """The line STARTS with a known label (a sentence that merely contains the word "date" is not one)."""
     return any(re.match(p, f.strip()) for k, p in LAB.items() if k not in ignore)
+
+
+_LEGAL_FORM = re.compile(r"\b(?:sarl|sarl\s*au|sarlau|sa|sas|sasu|snc|eurl|scs|sca|llc|ltd|limited|inc|corp|corporation|gmbh|plc|s\.?a\.?|s\.?l\.?)\.?\b", re.I)
+_JUNK_CHAR = re.compile(r"[^A-Za-zÀ-ÿ0-9 .,&'’\-/]")
+_TITLE_WORD = r"\b(?:invoice|facture|tax|tva|devis|avoir|receipt|recu|reçu|statement|bon)\b"
+
+
+def _clean_name(text: str) -> str:
+    """Drop the logo characters the OCR glued to the front of a name ("© Borcelle", "N O rsyS Casablanca")."""
+    toks = text.split()
+    while toks and (len(toks[0].strip(".,'’-")) <= 1 or not re.search(r"[A-Za-zÀ-ÿ0-9]", toks[0])):
+        toks.pop(0)
+    return re.sub(r"\s+", " ", " ".join(toks)).strip(" .,;:-|")
+
+
+def _name_score(text: str, conf: float) -> float | None:
+    """How much a printed line looks like a company name (higher is better), or None when it cannot be one.
+
+    An invoice logo is often read as letters mixed with symbols ("N VO * E") or merged with the title
+    ("BN Norsys \"amer JUL lle"); the real name is the clean, high-confidence line just above or beside it.
+    """
+    toks = text.split()
+    words = [t for t in toks if re.search(r"[A-Za-zÀ-ÿ]{2,}", t)]
+    letters = sum(c.isalpha() for c in text)
+    if not toks or not words or letters < 3:
+        return None
+    one_char = sum(1 for t in toks if len(t.strip(".,'’-")) == 1)
+    junk = len(_JUNK_CHAR.findall(text))
+    score = 1.5 * (conf / 100.0) + 0.25 * min(len(words), 3) - 0.45 * one_char - 1.5 * junk / max(len(text), 1)
+    if _LEGAL_FORM.search(text):
+        score += 0.6                                        # SARL / LLC / Ltd: a company, not a tagline
+    return score - 0.5 * sum(1 for t in words if re.search(_TITLE_WORD, t, re.I))
 
 
 def _cell_end(line: _Line, start: int) -> int:
@@ -276,23 +325,35 @@ def fill_missing(fields: list[dict], words: list[dict], page: int = 1, classes: 
             if want("SELLER_NAME"):
                 out.append(_hit("SELLER_NAME", r[0], r[1], page))
         elif want("SELLER_NAME"):
-            def plain(ln):
-                return not (re.search(_TITLE, ln.f) or re.search(r"@|www\.|\d{4,}|\b(?:tel|fax|date|n\s*o)\b", ln.f) or _is_label(ln.f))
-            med = sorted(l.h for l in lines)[len(lines) // 2]
-            cand = [(ln.h, i, ln) for i, ln in enumerate(lines[:8]) if ln.y0 < 0.25 * H and plain(ln) and len(ln.text) >= 3 and ln.h >= 1.2 * med
-                    and (buyer_line is None or i < buyer_line)]               # a company name stands out (bigger than the body text); a plain line is not a guess worth making
+            med = sorted(w["y1"] - w["y0"] for w in words)[len(words) // 2] if words else 0.0   # body text size (line heights are inflated by merged logo lines)
+            cand = []
+            for i, ln in enumerate(lines[:8]):
+                if ln.y0 >= 0.25 * H or (buyer_line is not None and i >= buyer_line):
+                    break
+                txt = _clean_name(ln.cell_text)                     # the first column: a name on the left, a date or "INVOICE" on the right
+                f = fold(txt)
+                if len(txt) < 3 or ln.h < med:                        # not set in the small print (a tagline / footnote is not the name)
+                    continue
+                if re.search(_TITLE, f) or re.search(r"@|www\.|\d{4,}|\b(?:tel|fax|date|n\s*o)\b", f) or _is_label(f):
+                    continue
+                conf = sum(float(w.get("conf", 60.0)) for w in ln.cell_words) / max(len(ln.cell_words), 1)
+                score = _name_score(txt, conf)
+                if score is not None and conf >= 50:                # a low-confidence guess is logo noise, not a name
+                    cand.append((score, -i, txt, ln))
             if cand:
-                _, i, ln = max(cand)
-                seller_idx = i
-                out.append(_hit("SELLER_NAME", ln.cell_text, ln.cell_words, page, labelled=False))
+                _, neg_i, txt, ln = max(cand, key=lambda t: (t[0], t[1]))
+                seller_idx = -neg_i
+                out.append(_hit("SELLER_NAME", txt, ln.cell_words, page, labelled=False))
     if want("SELLER_ADDRESS") and seller_idx is not None:
         below = []
         for ln in _below(lines, seller_idx, 3, width=W):
             if re.search(r"@|www\.|\b(?:tel|fax|gsm|ice|if|rc)\b", ln.f) or re.search(_TITLE, ln.f) or _is_label(ln.f):
                 break
+            if len(_JUNK_CHAR.findall(ln.cell_text)) > 0.15 * max(len(ln.cell_text), 1):   # a logo line, not an address
+                break
             below.append(ln)
         if below and any(re.search(r"\d|rue|avenue|av\b|bd|boulevard|street|road|lot|bp|casablanca|rabat|marrakech|tanger|fes|agadir|paris", b.f) for b in below):
-            out.append(_hit("SELLER_ADDRESS", " ".join(b.cell_text for b in below), [w for b in below for w in b.cell_words], page, labelled=False))
+            out.append(_hit("SELLER_ADDRESS", " ".join(_clean_name(b.cell_text) for b in below), [w for b in below for w in b.cell_words], page, labelled=False))
 
     # ---- amount in words, amount due, discount
     if want("TOTAL_WORDS") and (r := _find_labelled(lines, "TOTAL_WORDS", None, W)):

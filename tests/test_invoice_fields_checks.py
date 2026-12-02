@@ -58,6 +58,25 @@ def test_english_invoice_fields_and_no_invention():
     assert got([("Thank you for your business", 40, 1), ("Page 1 of 2", 40, 1)]) == {}
 
 
+def test_seller_name_is_the_clean_line_not_the_logo():
+    """The logo is read as tall symbols with low confidence ("N VO * E"): the name is the clean line beside it, not the biggest one."""
+    words = words_of([("Norsys Tech Solutions", 40, 1.5), ("N VO * E", 320, 2.6), ("TAX INVOICE", 40, 1.7),
+                      ("12 Rue des Orangers Casablanca", 40, 1), ("contact@techpro.ma", 40, 1), ("Facture N° : FACT-2025-0027", 40, 1)])
+    for w in words:
+        if w["text"] in {"N", "VO", "*", "E"}:
+            w["conf"] = 55.0
+    g = {f["label"]: f["text"] for f in fill_missing([], words, 1, classes=["SELLER_NAME"])}
+    assert g == {"SELLER_NAME": "Norsys Tech Solutions"}
+
+
+def test_seller_name_ignores_unreadable_letterhead():
+    """Nothing readable enough above the buyer block: no seller name is invented from logo noise."""
+    words = words_of([("Mente A", 40, 2.0), ("FACTURE", 40, 1)])
+    for w in words:
+        w["conf"] = 39.0
+    assert {f["label"]: f["text"] for f in fill_missing([], words, 1, classes=["SELLER_NAME"])} == {}
+
+
 def test_detector_fields_are_never_overridden_and_only_known_classes_are_added():
     det = [{"label": "DATE", "text": "01/01/2020", "bbox": [0, 0, 1, 1], "page": 1}]
     out = {f["label"]: f["text"] for f in fill_missing(det, words_of(FR), 1, classes=["DATE", "NUMBER"])}

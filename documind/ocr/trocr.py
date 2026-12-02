@@ -41,7 +41,7 @@ def filter_chars(text: str, allowed: str | None) -> str:
 
 
 class TrOCRRecognizer:
-    def __init__(self, model_dir: Path = MODEL_DIR, device: str | None = None, num_beams: int = 4, max_new_tokens: int = 72):
+    def __init__(self, model_dir: Path = MODEL_DIR, device: str | None = None, num_beams: int = 4, max_new_tokens: int = 128):
         import torch
         from transformers import TrOCRProcessor, VisionEncoderDecoderModel
         self.torch = torch

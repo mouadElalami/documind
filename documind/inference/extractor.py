@@ -10,7 +10,7 @@ import numpy as np
 from . import tableprep
 from ..config import OCR_LANG, OCR_PSM, PDF_DPI
 from ..ocr import reconstruct, run_ocr
-from ..preprocessing import canonicalize, remove_table_lines, decode_image, pdf_to_images, preprocess
+from ..preprocessing import canonicalize, remove_table_lines, decode_image, extract_pdf_native_words, pdf_to_images, preprocess
 from .export import csv_columns, fields_to_row, rows_to_csv
 from . import fieldrules, invoice_checks, invoice_yolo
 from .postprocess import _score_items, apply_rules, items_to_text
@@ -18,6 +18,18 @@ from .postprocess import _score_items, apply_rules, items_to_text
 
 class ModelNotFound(RuntimeError):
     pass
+
+
+def split_invalid_fields(fields: list[dict]) -> tuple[list[dict], list[dict]]:
+    """(kept, rejected): a value whose text cannot be the value of its label (a DATE that is not a date, an e-mail that is not an
+    e-mail) is set aside. Left in, it would go into the CSV as a wrong value AND it would stop the label rules from looking for
+    the real one (they only fill the labels the detector did not produce). Free-text labels (a name, an address) have no
+    checkable format and are always kept."""
+    from .confidence import valid_format
+    kept, bad = [], []
+    for f in fields:
+        (bad if valid_format(f["label"], f.get("text", "")) is False else kept).append(f)
+    return kept, bad
 
 
 class FieldExtractor:
@@ -28,6 +40,7 @@ class FieldExtractor:
                                 "then python -m documind.training.train_invoices")
         self.yolo = invoice_yolo.load_model()
         self.classes: list[str] = [str(n).upper() for _, n in sorted(self.yolo.names.items())]
+        self.schema: list[str] = list(fieldrules.INVOICE_SCHEMA)     # every field an invoice can have, whatever the detector learned
         self.meta: dict = {"backend": "yolo", "model": str(invoice_yolo.MODEL_PATH), "imgsz": int(self.yolo.overrides.get("imgsz", 1280))}
         self.lang = lang or OCR_LANG        # not the language saved at training time (FATURA = "eng"): French invoices need "eng+fra"
         self.psm = psm or OCR_PSM
@@ -37,7 +50,7 @@ class FieldExtractor:
 
     @property
     def columns(self) -> list[str]:
-        return csv_columns(self.classes)
+        return csv_columns(self.schema)
 
     def _ocr_padded(self, img: np.ndarray, scale: float, psm: int) -> list[dict]:
         """OCR with a white margin: Tesseract loses the text that touches the border of the image (last table column)."""
@@ -116,23 +129,27 @@ class FieldExtractor:
         return makers
 
     # ------------------------------------------------------------------ pages
-    def extract_image(self, img: np.ndarray, page: int = 1) -> dict:
+    def extract_image(self, img: np.ndarray, page: int = 1, native_words: list[dict] | None = None) -> dict:
         ow, oh = img.shape[1], img.shape[0]                      # the ORIGINAL picture: the screen draws the boxes on it
-        canon = canonicalize(img, "invoice") if reconstruct.pages_active() else None
+        canon = canonicalize(img, "invoice") if (native_words is None and reconstruct.pages_active()) else None
         if canon is not None and not canon.identity:
             img = canon.image                                    # Stage A: the page cut out, upright, evenly lit (the form the model was trained on)
         else:
             canon = None
         h, w = img.shape[:2]
         prep = preprocess(img)                                   # full pre-processing (with deskew)
-        words = run_ocr(prep.image, scale=prep.scale, lang=self.lang, psm=self.psm, handwriting=True)
-        if self.rebuild_words:
-            words = reconstruct.reconstruct_words(prep.image, words, prep.scale)      # Stage B: re-read by the trained recognizer, canonical spelling
+        if native_words is not None:
+            words = [dict(x) for x in native_words]
+        else:
+            words = run_ocr(prep.image, scale=prep.scale, lang=self.lang, psm=self.psm, handwriting=True)
+            if self.rebuild_words:
+                words = reconstruct.reconstruct_words(prep.image, words, prep.scale)      # Stage B: re-read by the trained recognizer, canonical spelling
         # one box per field (like the receipts, cheques, contracts), each box read by the OCR engines
         from PIL import Image
-        fields = invoice_yolo.fields_from_dets(Image.fromarray(img[:, :, ::-1].copy()), invoice_yolo.detect(self.yolo, img), page, self.lang)
-        if words:                                                # the labels printed on the page fill the fields the detector did not find
-            fields = sorted(fields + fieldrules.fill_missing(fields, words, page, self.classes, (float(w), float(h))), key=lambda f: (f["bbox"][1], f["bbox"][0]))
+        det_fields = invoice_yolo.fields_from_dets(Image.fromarray(img[:, :, ::-1].copy()), invoice_yolo.detect(self.yolo, img), page, self.lang)
+        for f in det_fields:                                     # VENDOR / INVOICE_NUMBER of some models -> SELLER_NAME / NUMBER
+            f["label"] = fieldrules.canonical_label(f["label"])
+        fields, rejected = split_invalid_fields(det_fields)       # a reading that cannot be right does not block the rules
         items, items_check = [], {}
         if self.use_rules and words:
             low = float(np.mean([x["conf"] for x in words])) < 50          # unreadable scan: more readings will not help
@@ -156,20 +173,28 @@ class FieldExtractor:
                 post = max(cands, key=lambda t: t[:3])[3]
             if post:
                 fields, items, items_check = post["fields"], post["items"], post["items_check"]
+        if words:                                                # the labels printed on the page fill what the detector and the key/value reader did not find
+            fields = sorted(fields + fieldrules.fill_missing(fields, words, page, self.schema, (float(w), float(h))), key=lambda f: (f["bbox"][1], f["bbox"][0]))
         if canon is not None:
             canon.map_back(fields, items)                        # boxes back on the original picture
         return {"page": page, "n_words": len(words), "mean_ocr_conf": float(np.mean([x["conf"] for x in words])) if words else 0.0,
-                "fields": fields, "items": items, "items_check": items_check, "deskew_angle": prep.angle,
+                "fields": fields, "items": items, "items_check": items_check, "deskew_angle": prep.angle, "rejected": rejected,
                 "size": [int(ow), int(oh)], **({"canonical_steps": canon.steps} if canon is not None else {}),
                 "reconstructed_words": sum(1 for x in words if x.get("refined"))}
 
     def extract_bytes(self, data: bytes, filename: str = "document") -> dict:
         is_pdf = filename.lower().endswith(".pdf") or data[:5] == b"%PDF-"
         images = pdf_to_images(data, PDF_DPI) if is_pdf else [decode_image(data)]
-        pages = [self.extract_image(img, page=i + 1) for i, img in enumerate(images)]
+        native_pages = extract_pdf_native_words(data, PDF_DPI) if is_pdf else [None] * len(images)
+        pages = [self.extract_image(img, page=i + 1, native_words=nw) for i, (img, nw) in enumerate(zip(images, native_pages))]
         fields = [f for p in pages for f in p["fields"]]
         items = [it for p in pages for it in p.get("items", [])]
         warnings = []
+        for p in pages:
+            for r in p.get("rejected", []):
+                warnings.append({"code": "field_rejected", "page": p["page"], "message":
+                                 f"Ignored the reading {r['text']!r} for {r['label']}: it cannot be a {r['label'].replace('_', ' ').lower()}. "
+                                 "The field is left empty rather than filled with a wrong value."})
         for p in pages:
             if p["n_words"] and p["mean_ocr_conf"] < 60:
                 warnings.append({"code": "low_quality", "page": p["page"], "message":
@@ -196,7 +221,7 @@ class FieldExtractor:
             "warnings": warnings,
             "checks": inv["checks"],
             "n_pages": len(pages),
-            "pages": [{k: v for k, v in p.items() if k not in ("fields", "items")} for p in pages],
+            "pages": [{k: v for k, v in p.items() if k not in ("fields", "items", "rejected")} for p in pages],
             "fields": fields,
             "items": items,
             "items_check": next((p["items_check"] for p in pages if p.get("items_check")), {}),

@@ -48,6 +48,17 @@ def test_written_month_from_the_handwriting_model_and_the_page_reading_vote(monk
     assert r["date"] == date(2005, 12, 1) and set(r["readings"]) >= {"handwriting", "handwriting_wide", "page"}
 
 
+def test_numeric_date_is_also_read_without_the_french_model(monkeypatch, img):
+    """With eng+fra the French model can drop the last digit of a handwritten date; the English reading still votes."""
+    def fake(im, xyxy, psm, pad, sc, lang, wl):
+        return "22/01/200" if "fra" in (lang or "") else "22/01/2006"
+    monkeypatch.setattr(date_reader, "_tesseract_box", fake)
+    monkeypatch.setattr(trocr, "get_engine", lambda *a, **k: None)
+    monkeypatch.setattr(handwriting, "get_engine", lambda: None)
+    r = date_reader.read_date_box(img, [0, 0, 400, 100], lang="eng+fra")
+    assert r["date"] == date(2006, 1, 22) and "tesseract_eng" in r["readings"]
+
+
 def test_nothing_is_a_date_returns_the_best_raw_reading(monkeypatch, img):
     _setup(monkeypatch, {1.0: "~~", 0.7: "x", 1.4: ""}, Fake("scribble"))
     r = date_reader.read_date_box(img, [0, 0, 400, 100])

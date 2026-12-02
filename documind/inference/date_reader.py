@@ -14,14 +14,17 @@ from datetime import date
 
 from PIL import Image
 
+from ..config import OCR_LANG
 from ..ocr import handwriting, trocr
 from .dates import parse_date
 from .receipts import _tesseract_box
 
-WEIGHTS = {"handwriting": 1.5, "handwriting_wide": 1.0, "trocr": 0.8, "page": 0.8, "tesseract_x1.0": 0.5, "tesseract_x0.7": 0.5, "tesseract_x1.4": 0.5}
-FAMILY = {"tesseract_x1.0": "tesseract", "tesseract_x0.7": "tesseract", "tesseract_x1.4": "tesseract", "page": "tesseract", "handwriting": "handwriting", "handwriting_wide": "handwriting", "trocr": "trocr"}
+WEIGHTS = {"handwriting": 1.5, "handwriting_wide": 1.0, "trocr": 0.8, "page": 0.8, "tesseract_x1.0": 0.5, "tesseract_x0.7": 0.5, "tesseract_x1.4": 0.5,
+           "tesseract_eng": 0.5}
+FAMILY = {"tesseract_x1.0": "tesseract", "tesseract_x0.7": "tesseract", "tesseract_x1.4": "tesseract", "tesseract_eng": "tesseract", "page": "tesseract",
+          "handwriting": "handwriting", "handwriting_wide": "handwriting", "trocr": "trocr"}
 CAP = {"tesseract": 1.0, "handwriting": 1.5, "trocr": 0.8}      # readings of one engine make the SAME mistake at 3 sizes ("27.05.2024" -> 27052074): together they are one vote, not three
-PRIORITY = ["handwriting", "handwriting_wide", "trocr", "page", "tesseract_x1.0", "tesseract_x0.7", "tesseract_x1.4"]
+PRIORITY = ["handwriting", "handwriting_wide", "trocr", "page", "tesseract_x1.0", "tesseract_x0.7", "tesseract_x1.4", "tesseract_eng"]
 
 
 def read_date_box(img: Image.Image, xyxy, lang: str | None = None, pad: int = 6, extra: dict | None = None) -> dict:
@@ -29,6 +32,9 @@ def read_date_box(img: Image.Image, xyxy, lang: str | None = None, pad: int = 6,
     readings: dict[str, str] = {}
     for sc in (1.0, 0.7, 1.4):                                                  # handwriting is big: Tesseract reads it best at its own size, but sizes disagree
         readings[f"tesseract_x{sc}"] = _tesseract_box(img, xyxy, 7, pad, sc, lang, None)
+    base = lang or OCR_LANG
+    if "fra" in base.split("+") and "eng" in base.split("+"):                    # a numeric date is digits: the French model can drop the last one
+        readings["tesseract_eng"] = _tesseract_box(img, xyxy, 7, pad, 1.0, "eng", None)
     x0, y0, x1, y1 = xyxy
     crops = {"": img.crop((max(0, int(x0) - 3), max(0, int(y0) - 3), min(img.width, int(x1) + 4), min(img.height, int(y1) + 4)))}
     h = max(1.0, y1 - y0)

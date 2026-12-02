@@ -39,6 +39,12 @@ REPORTS_DIR = Path(os.getenv("DOCUMIND_REPORTS_DIR", BASE_DIR / "reports"))
 # ---------------------------------------------------------------------- OCR
 # Windows example: C:\Program Files\Tesseract-OCR\tesseract.exe
 TESSERACT_CMD = os.getenv("TESSERACT_CMD")
+# Language packs carried by the project (tessdata/eng.traineddata, fra.traineddata, ...). When the folder has them, Tesseract
+# reads them instead of the ones installed system-wide, so a language pack can be added without touching the Tesseract install.
+# TESSDATA_PREFIX is the tessdata FOLDER itself for Tesseract 5. An existing TESSDATA_PREFIX in the environment wins.
+TESSDATA_DIR = Path(os.getenv("DOCUMIND_TESSDATA_DIR", BASE_DIR / "tessdata"))
+if (TESSDATA_DIR / "eng.traineddata").exists():
+    os.environ.setdefault("TESSDATA_PREFIX", str(TESSDATA_DIR))
 # Default "eng+fra": English and French documents are both read (Tesseract picks the best language word by word, so a French
 # invoice is no longer read with the English model only, which garbles or drops the accented words and the French labels).
 # Both .traineddata files must be installed with Tesseract; a missing one is skipped with a warning (see ocr/engine.py).

@@ -122,6 +122,26 @@ class _Flat:
                 "n_boxes": 1, "source": "text"}
 
 
+def _loan_amount(T: str) -> re.Match | None:
+    """The loan principal, not the first amount on the page: a bank letterhead says "au capital de 824 174 000 000 MAD" before the credit is
+    described ("un cr\u00e9dit d'un montant en principal de 240 800,00 MAD"). Every amount is scored by the words in front of it."""
+    best: tuple[int, re.Match] | None = None
+    for m in re.finditer(rf"{NUM}\s*{CUR}?", T, re.I):
+        before = T[max(0, m.start() - 70): m.start()].lower()
+        if re.search(r"(?:au\s+capital\s+de|capital\s+social|share\s+capital)\s*$", before):
+            continue                                                      # the company's share capital
+        score = 0
+        if "principal" in before[-45:]:
+            score += 5
+        if re.search(r"(?:montant|amount|somme|sum)\s+(?:de\s+|of\s+|d['\u2019]\s*)$", before):
+            score += 3
+        if re.search(r"(?:cr[\u00e9e]dit|pr[\u00eate]t|loan|emprunt)", before[-70:]):
+            score += 2
+        if score and (best is None or score > best[0]):
+            best = (score, m)
+    return best[1] if best else None
+
+
 def _money_fmt(value: float, cur: str) -> str:
     code = {"dh": "MAD", "dhs": "MAD", "dirham": "MAD", "dirhams": "MAD", "euro": "EUR", "euros": "EUR", "€": "EUR", "$": "USD"}.get(fold(cur), (cur or "").upper())
     return f"{value:.2f} {code}".strip()
@@ -186,7 +206,8 @@ def parse_terms(words: list[dict], width: float, height: float) -> tuple[dict, s
                 F["borrower_address"] = f
 
     # amount in figures and in words
-    am = (re.search(rf"\b(?:sum|amount|principal|somme|montant|capital)\s+(?:of|de|d['’])\s*{NUM}\s*{CUR}?", T, I)
+    am = (_loan_amount(T)
+          or re.search(rf"\b(?:sum|amount|principal|somme|montant|capital)\s+(?:of|de|d['’])\s*{NUM}\s*{CUR}?", T, I)
           or re.search(rf"{NUM}\s*{CUR}\b", T, I))
     if am:
         val = to_float(am.group(1))
