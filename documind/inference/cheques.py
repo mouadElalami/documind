@@ -28,7 +28,7 @@ from PIL import Image
 
 from ..config import MODELS_DIR
 from .contract_text import english_words_to_number
-from .receipts import DATE_RE, _open_receipt_image, ocr_box
+from .receipts import DATE_RE, _open_first_page, ocr_box
 
 MODEL_PATH = MODELS_DIR / "cheques_yolo.pt"
 _model = None
@@ -392,7 +392,7 @@ def merge_layout(got: dict, layout: dict, need: set) -> dict:
 
 def extract_cheque_bytes(data: bytes, filename: str = "cheque", conf: float = 0.25, lang: str | None = None, model=None) -> dict:
     """Picture / PDF bytes -> the same kind of dict as the other extractors (fields, items, row, columns, warnings, doc_type) plus `checks`."""
-    img, n_pages = _open_receipt_image(data, filename)
+    img, n_pages = _open_first_page(data, filename)
     orig_w, orig_h = img.width, img.height                                        # the ORIGINAL picture: the screen draws the boxes on it
     canon = None
     from ..ocr import reconstruct

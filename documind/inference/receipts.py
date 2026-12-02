@@ -291,14 +291,26 @@ def _open_receipt_image(data: bytes, filename: str) -> tuple[Image.Image, int]:
         raise ValueError("Unreadable image (unsupported or corrupted file).")
 
 
+def _open_first_page(data: bytes, filename: str) -> tuple[Image.Image, int]:
+    """Like _open_receipt_image, but a PDF has ONLY its first page rendered (the receipt and cheque readers use nothing else);
+    the page count is still returned, for the first_page_only warning."""
+    if filename.lower().endswith(".pdf") or data[:5] == b"%PDF-":
+        from ..preprocessing import pdf_page_count, pdf_to_images
+        pages = pdf_to_images(data, PDF_DPI, pages=[0])                              # size limits still checked on the whole PDF
+        if not pages:
+            raise ValueError("Empty PDF.")
+        return Image.fromarray(pages[0][:, :, ::-1]), pdf_page_count(data)
+    return _open_receipt_image(data, filename)
+
+
 def extract_receipt_bytes(data: bytes, filename: str = "receipt", conf: float = 0.25, lang: str | None = None, model=None) -> dict:
     """Picture / PDF bytes -> the same kind of dict as FieldExtractor.extract_bytes (fields, items, row), plus doc_type and columns."""
     is_pdf = filename.lower().endswith(".pdf") or data[:5] == b"%PDF-"
-    img, n_pages = _open_receipt_image(data, filename)
+    img, n_pages = _open_first_page(data, filename)
     native_words = None
     if is_pdf:
         from ..preprocessing import extract_pdf_native_words
-        native_pages = extract_pdf_native_words(data, PDF_DPI)
+        native_pages = extract_pdf_native_words(data, PDF_DPI, pages=[0])
         native_words = native_pages[0] if native_pages else None
     orig_w, orig_h = img.width, img.height                                        # the ORIGINAL picture: the screen draws the boxes on it
     canon = None

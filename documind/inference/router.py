@@ -79,7 +79,7 @@ def score_types(text: str, aspect: float) -> dict[str, float]:
 
 def _first_page(data: bytes, filename: str) -> np.ndarray:
     if filename.lower().endswith(".pdf") or data[:5] == b"%PDF-":
-        pages = pdf_to_images(data, min(PDF_DPI, 110))
+        pages = pdf_to_images(data, min(PDF_DPI, 110), pages=[0])         # the router only looks at page 1
         if not pages:
             raise ValueError("Empty PDF.")
         return pages[0]
