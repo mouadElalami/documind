@@ -4,6 +4,7 @@ from __future__ import annotations
 import io
 import time
 import zipfile
+from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
@@ -26,10 +27,22 @@ class _NoCacheStatic(StaticFiles):
         resp.headers["Cache-Control"] = "no-cache"
         return resp
 
-app = FastAPI(title="DocuMind AI - extraction API", version="1.0")
+@asynccontextmanager
+async def _lifespan(_app):
+    yield
+    accounts.close_pool()                                               # shutdown: close the pooled Postgres connections
+
+
+app = FastAPI(title="DocuMind AI - extraction API", version="1.0", lifespan=_lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
 app.include_router(accounts.router)
+
+
+@app.exception_handler(accounts.DatabaseUnavailable)
+async def _db_unavailable(_request, exc: accounts.DatabaseUnavailable):
+    from fastapi.responses import JSONResponse
+    return JSONResponse(status_code=503, content={"detail": str(exc)})
 
 _service = DocumentService()
 DOC_TYPE = Query("auto", pattern="^(auto|invoice|receipt|cheque|contract)$", description="auto = the router decides; or force invoice / receipt / cheque / contract")

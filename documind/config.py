@@ -57,3 +57,5 @@ OCR_PSM = int(os.getenv("OCR_PSM", "6"))
 BACKGROUND_LABEL = "O"          # words that belong to no annotated field
 MAX_UPLOAD_MB = int(os.getenv("MAX_UPLOAD_MB", "20"))
 PDF_DPI = int(os.getenv("PDF_DPI", "300"))
+# A sign-in token stops working this many days after it was issued (0 = never expires).
+SESSION_TTL_DAYS = float(os.getenv("SESSION_TTL_DAYS", "30"))

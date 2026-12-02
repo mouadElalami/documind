@@ -8,3 +8,7 @@ data/toy/*
 models/*
 reports/*
 !**/.gitkeep
+# local databases and users' uploaded documents: never commit (password hashes, session tokens, personal files)
+data/*.db
+data/*.db-journal
+data/scans/

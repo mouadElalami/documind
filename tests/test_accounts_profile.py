@@ -102,3 +102,19 @@ def test_statistics_for_the_dashboard(client):
     weak = {w["label"]: w for w in s["weakest_fields"]}
     assert weak["DATE"]["n"] == 4 and weak["DATE"]["avg"] < weak["TOTAL"]["avg"] and s["weakest_fields"][0]["label"] == "DATE"                           # the field read with the lowest confidence comes first
     assert [r["file"] for r in s["recent"]] == ["x.png"] * 4 and s["recent"][0]["id"] > s["recent"][-1]["id"]                                           # newest first
+
+
+def test_a_session_expires(client, monkeypatch):
+    h = signup(client)
+    tok = h["Authorization"][7:]
+    assert client.get("/auth/me", headers=h).status_code == 200
+    accounts.q("UPDATE sessions SET created=%s WHERE token=%s", (time.time() - 31 * 86400, tok))
+    assert client.get("/auth/me", headers=h).status_code == 401
+    assert accounts.q("SELECT COUNT(*) c FROM sessions WHERE token=%s", (tok,))[0][0]["c"] == 0
+
+
+def test_sessions_never_expire_with_ttl_zero(client, monkeypatch):
+    monkeypatch.setattr(accounts, "SESSION_TTL_DAYS", 0)
+    h = signup(client)
+    accounts.q("UPDATE sessions SET created=%s WHERE token=%s", (0.0, h["Authorization"][7:]))
+    assert client.get("/auth/me", headers=h).status_code == 200
