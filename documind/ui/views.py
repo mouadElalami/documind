@@ -253,7 +253,15 @@ def _cached_page(data: bytes, name: str, page: int):
 
 
 # ------------------------------------------------------------------------------------------------ read documents
+def too_big(size: int, name: str) -> str | None:
+    """The same per-file limit as the API (MAX_UPLOAD_MB); .streamlit/config.toml maxUploadSize should match it."""
+    from ..config import MAX_UPLOAD_MB
+    return f"{name}: larger than {MAX_UPLOAD_MB} MB (MAX_UPLOAD_MB)" if size > MAX_UPLOAD_MB * 1024 * 1024 else None
+
+
 def read_entry(be, token: str | None, name: str, data: bytes, forced: str) -> dict:
+    if err := too_big(len(data), name):
+        return {"name": name, "data": b"", "result": None, "error": err, "forced": forced}
     try:
         return {"name": name, "data": data, "result": be.extract(token, data, name, forced), "forced": forced}
     except BackendError as exc:                                  # a missing model or an unreadable file is shown in the table, the other files go on
@@ -280,7 +288,7 @@ def read_view(be) -> None:
         slot, entries = st.empty(), []
         for i, f in enumerate(files, 1):
             slot.markdown(T.reading_html(f.name, len(files), i), unsafe_allow_html=True)
-            entries.append(read_entry(be, token, f.name, f.getvalue(), forced))
+            entries.append(read_entry(be, token, f.name, f.getvalue(), forced))     # read_entry refuses a file over MAX_UPLOAD_MB
         ok = sum(1 for e in entries if e["result"])
         slot.markdown(T.done_html(f"Read {ok} of {len(entries)} document{'s' if len(entries) > 1 else ''}" + (" - saved in your history" if token and ok else "")), unsafe_allow_html=True)
         st.session_state["results"] = entries

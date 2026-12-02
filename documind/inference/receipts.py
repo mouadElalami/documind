@@ -283,6 +283,8 @@ def _open_receipt_image(data: bytes, filename: str) -> tuple[Image.Image, int]:
         if not pages:
             raise ValueError("Empty PDF.")
         return Image.fromarray(pages[0][:, :, ::-1]), len(pages)                      # BGR -> RGB, first page only
+    from ..preprocessing.limits import check_image_bytes
+    check_image_bytes(data)                                                          # DocumentTooLarge before any pixel is decoded
     try:
         return ImageOps.exif_transpose(Image.open(io.BytesIO(data))).convert("RGB"), 1
     except Exception:

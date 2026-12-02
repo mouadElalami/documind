@@ -110,12 +110,15 @@ class LocalBackend:
     def extract(self, token: str | None, data: bytes, filename: str, doc_type: str = "auto") -> dict:
         from ..api import accounts
         from ..inference.extractor import ModelNotFound
+        from ..preprocessing import DocumentTooLarge
         user = self._user(token) if token else None
         t0 = time.perf_counter()
         try:
             result = self.service.extract(data, filename, doc_type)
         except ModelNotFound as exc:
             raise BackendError(503, str(exc)) from exc
+        except DocumentTooLarge as exc:                          # same status and message as the API
+            raise BackendError(413, f"{filename}: {exc}") from exc
         except ValueError as exc:
             raise BackendError(422, str(exc)) from exc
         accounts.save_history(user, result, int((time.perf_counter() - t0) * 1000), data)

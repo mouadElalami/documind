@@ -55,7 +55,14 @@ OCR_PSM = int(os.getenv("OCR_PSM", "6"))
 
 # ---------------------------------------------------------------- model / API
 BACKGROUND_LABEL = "O"          # words that belong to no annotated field
-MAX_UPLOAD_MB = int(os.getenv("MAX_UPLOAD_MB", "20"))
+MAX_UPLOAD_MB = int(os.getenv("MAX_UPLOAD_MB", "20"))          # per file (API and Streamlit page)
+# Limits that stop one request from exhausting the server (see documind/preprocessing/limits.py): over them -> HTTP 413.
+MAX_BATCH_FILES = int(os.getenv("MAX_BATCH_FILES", "20"))       # files in one /extract/batch call
+MAX_PDF_PAGES = int(os.getenv("MAX_PDF_PAGES", "20"))           # pages in one PDF, checked before any page is rendered
+# Pixels in one picture or one rendered PDF page (50 MP: a 48 MP phone photo, or an A2 page at 300 dpi, still fit).
+MAX_IMAGE_PIXELS = int(os.getenv("MAX_IMAGE_PIXELS", "50000000"))
+# OpenCV's own decoder cap (default about 1 gigapixel), aligned with ours for any image Pillow cannot pre-check.
+os.environ.setdefault("OPENCV_IO_MAX_IMAGE_PIXELS", str(MAX_IMAGE_PIXELS))
 # Extractions the API runs at the same time (each one is CPU-heavy OCR); requests over the cap wait their turn.
 MAX_CONCURRENT_EXTRACTIONS = int(os.getenv("MAX_CONCURRENT_EXTRACTIONS", "2"))
 PDF_DPI = int(os.getenv("PDF_DPI", "300"))

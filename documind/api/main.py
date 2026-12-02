@@ -16,12 +16,13 @@ from fastapi import Depends, FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from pathlib import Path
 
-from fastapi.responses import RedirectResponse, Response
+from fastapi.responses import JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from ..config import MAX_CONCURRENT_EXTRACTIONS, MAX_UPLOAD_MB
+from ..config import MAX_BATCH_FILES, MAX_CONCURRENT_EXTRACTIONS, MAX_UPLOAD_MB
 from ..inference.extractor import ModelNotFound
 from ..inference.service import CSV_NAMES, DocumentService
+from ..preprocessing import DocumentTooLarge
 from . import accounts
 
 
@@ -39,15 +40,58 @@ async def _lifespan(_app):
     accounts.close_pool()                                               # shutdown: close the pooled Postgres connections
 
 
+MB = 1024 * 1024
+_MULTIPART_SLACK = 1 * MB                 # form boundaries, headers and the other fields around the file(s)
+
+
+def _body_limit(path: str) -> int | None:
+    """Largest request body accepted on an upload endpoint (None = not an upload endpoint)."""
+    if path == "/extract":
+        return MAX_UPLOAD_MB * MB + _MULTIPART_SLACK
+    if path == "/extract/batch":
+        return MAX_BATCH_FILES * MAX_UPLOAD_MB * MB + _MULTIPART_SLACK
+    return None
+
+
+class _UploadSizeLimit:
+    """Refuse an oversized upload BEFORE Starlette receives and parses it (it spools the whole multipart body to disk first):
+    a Content-Length over the limit gets a 413 without reading the body; a body without Content-Length (chunked) is counted
+    as it arrives and cut off with a 413 as soon as it passes the limit."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        limit = _body_limit(scope.get("path", "")) if scope["type"] == "http" and scope.get("method") == "POST" else None
+        if limit is None:
+            return await self.app(scope, receive, send)
+        detail = f"Request too large: more than {limit // MB} MB for {scope['path']} (MAX_UPLOAD_MB = {MAX_UPLOAD_MB} per file" +                  (f", MAX_BATCH_FILES = {MAX_BATCH_FILES})." if scope["path"] == "/extract/batch" else ").")
+        length = dict(scope.get("headers") or []).get(b"content-length", b"")
+        if length.isdigit() and int(length) > limit:
+            return await JSONResponse({"detail": detail}, status_code=413, headers={"Connection": "close"})(scope, receive, send)
+        seen = 0
+
+        async def counting_receive():
+            nonlocal seen
+            message = await receive()
+            if message["type"] == "http.request":
+                seen += len(message.get("body", b""))
+                if seen > limit:
+                    raise HTTPException(413, detail)               # FastAPI re-raises an HTTPException met while reading the body
+            return message
+
+        await self.app(scope, counting_receive, send)
+
+
 app = FastAPI(title="DocuMind AI - extraction API", version="1.0", lifespan=_lifespan)
-app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+app.add_middleware(_UploadSizeLimit)
+app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])   # added last = outermost: the 413s get CORS headers too
 
 app.include_router(accounts.router)
 
 
 @app.exception_handler(accounts.DatabaseUnavailable)
 async def _db_unavailable(_request, exc: accounts.DatabaseUnavailable):
-    from fastapi.responses import JSONResponse
     return JSONResponse(status_code=503, content={"detail": str(exc)})
 
 _service = DocumentService()
@@ -55,12 +99,20 @@ DOC_TYPE = Query("auto", pattern="^(auto|invoice|receipt|cheque|contract)$", des
 
 
 async def read_upload(f: UploadFile) -> bytes:
-    data = await f.read()
-    if not data:
+    """The file's bytes, read 1 MB at a time and refused (413) as soon as it passes MAX_UPLOAD_MB, so an oversized file is
+    never held in memory whole."""
+    limit = MAX_UPLOAD_MB * MB
+    too_large = HTTPException(413, f"{f.filename}: larger than {MAX_UPLOAD_MB} MB (MAX_UPLOAD_MB)")
+    if f.size is not None and f.size > limit:
+        raise too_large
+    buf = bytearray()
+    while chunk := await f.read(MB):
+        buf += chunk
+        if len(buf) > limit:
+            raise too_large
+    if not buf:
         raise HTTPException(400, f"{f.filename}: empty file")
-    if len(data) > MAX_UPLOAD_MB * 1024 * 1024:
-        raise HTTPException(413, f"{f.filename}: larger than {MAX_UPLOAD_MB} MB")
-    return data
+    return bytes(buf)
 
 
 def _run(data: bytes, filename: str, doc_type: str) -> dict:
@@ -126,6 +178,8 @@ async def extract(file: UploadFile = File(...), format: str = Query("json", patt
     t0 = time.perf_counter()
     try:
         result = await _run_off_loop(data, file.filename or "document", doc_type)
+    except DocumentTooLarge as exc:                                          # too many pages / pixels: refused before rendering
+        raise HTTPException(413, f"{file.filename or 'document'}: {exc}")
     except ValueError as exc:
         raise HTTPException(422, str(exc))
     await run_in_threadpool(accounts.save_history, user, result, int((time.perf_counter() - t0) * 1000), data)       # database write: off the loop too
@@ -139,7 +193,10 @@ async def extract(file: UploadFile = File(...), format: str = Query("json", patt
 async def extract_batch(files: list[UploadFile] = File(...), format: str = Query("csv", pattern="^(json|csv)$"), doc_type: str = DOC_TYPE):
     """Many files -> ONE CSV PER DOCUMENT TYPE (never mixed).
     format=csv : only one type in the batch -> invoices.csv or receipts.csv;  several types -> extractions.zip with one csv per type.
-    format=json: {"results": [...], "errors": [...], "csv_files": {"invoices.csv": n_rows, ...}}."""
+    format=json: {"results": [...], "errors": [...], "csv_files": {"invoices.csv": n_rows, ...}}.
+    More than MAX_BATCH_FILES files -> 413 before anything is read. A file over a size limit is reported in `errors`."""
+    if len(files) > MAX_BATCH_FILES:
+        raise HTTPException(413, f"{len(files)} files in one batch; the limit is {MAX_BATCH_FILES} (MAX_BATCH_FILES). Send them in smaller batches.")
     results, errors = [], []
     for f in files:
         try:

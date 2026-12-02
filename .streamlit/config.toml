@@ -1,5 +1,5 @@
 [server]
-maxUploadSize = 50          # MB per file
+maxUploadSize = 20          # MB per file: keep it equal to MAX_UPLOAD_MB (documind/config.py), which the page also checks
 
 [browser]
 gatherUsageStats = false

@@ -19,6 +19,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from .limits import check_image_bytes, check_image_size
+
 TARGET_LONG_SIDE = 2400
 MIN_LONG_SIDE = 1600
 MAX_LONG_SIDE = 3600
@@ -32,10 +34,12 @@ class Prepared:
 
 
 def decode_image(data: bytes) -> np.ndarray:
+    check_image_bytes(data)                                   # dimensions from the header: refuse a huge picture before decoding it
     arr = np.frombuffer(data, dtype=np.uint8)
     img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
     if img is None:
         raise ValueError("Unreadable image (unsupported or corrupted file).")
+    check_image_size(img.shape[1], img.shape[0])              # a format Pillow could not pre-check
     return img
 
 

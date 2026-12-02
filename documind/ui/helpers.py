@@ -57,6 +57,8 @@ def page_image(data: bytes, filename: str, page: int = 1) -> Image.Image:
         from ..preprocessing import pdf_to_images
         pages = pdf_to_images(data, PDF_DPI)
         return Image.fromarray(pages[max(0, min(page, len(pages)) - 1)][:, :, ::-1])
+    from ..preprocessing.limits import check_image_bytes
+    check_image_bytes(data)
     return ImageOps.exif_transpose(Image.open(io.BytesIO(data))).convert("RGB")
 
 

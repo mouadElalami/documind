@@ -5,6 +5,7 @@ import cv2
 import numpy as np
 
 from ..config import PDF_DPI
+from .limits import check_pdf
 
 
 def pdf_to_images(data: bytes, dpi: int | None = None) -> list[np.ndarray]:
@@ -16,6 +17,7 @@ def pdf_to_images(data: bytes, dpi: int | None = None) -> list[np.ndarray]:
         import fitz
     pages: list[np.ndarray] = []
     with fitz.open(stream=data, filetype="pdf") as doc:
+        check_pdf(doc, dpi)                                   # page count and page size, before anything is rendered
         for page in doc:
             pix = page.get_pixmap(dpi=dpi, alpha=False)
             arr = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, pix.n)
@@ -42,6 +44,7 @@ def extract_pdf_native_words(data: bytes, dpi: int | None = None, min_chars: int
     scale = float(dpi) / 72.0
     out: list[list[dict] | None] = []
     with fitz.open(stream=data, filetype="pdf") as doc:
+        check_pdf(doc, dpi)
         for page in doc:
             raw_text = page.get_text("text") or ""
             if len("".join(raw_text.split())) <= min_chars:
