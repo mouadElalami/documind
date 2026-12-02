@@ -1,0 +1,21 @@
+{
+  "_about": "Expected values for scripts/eval_fields.py. Keys are CSV columns of the result row. kind: amount | number | date | id | text (expected text contained in the result) | iban (expected IBAN contained in the result) | count. Documents live in data/scans/ (git-ignored, on disk only).",
+  "documents": [
+    {"file": "data/scans/6/117.jpeg", "doc_type": "invoice", "note": "BRAVICO SARL, Moroccan invoice",
+     "fields": {"SELLER_NAME": ["text", "BRAVICO SARL"], "SUB_TOTAL": ["amount", "63 190,00"], "TAX": ["amount", "11 433,00"],
+                "TOTAL": ["amount", "74 623,00"], "N_ITEMS": ["count", "11"]}},
+    {"file": "data/scans/6/116.jpeg", "doc_type": "invoice", "note": "Borcelle (US); the printed date is malformed, so DATE is not scored",
+     "fields": {"SELLER_NAME": ["text", "Borcelle"], "NUMBER": ["id", "52131"], "SUB_TOTAL": ["amount", "285.00"], "TAX": ["amount", "0.00"],
+                "TOTAL": ["amount", "285.00"], "N_ITEMS": ["count", "3"]}},
+    {"file": "data/scans/6/115.jpeg", "doc_type": "invoice", "note": "MonEntreprise SARL, 350 px source",
+     "fields": {"SELLER_NAME": ["text", "MonEntreprise SARL"], "NUMBER": ["id", "FR-2025-001"], "DATE": ["date", "02/10/2025"],
+                "DUE_DATE": ["date", "16/10/2025"], "SUB_TOTAL": ["amount", "1 250,00"], "TAX": ["amount", "250,00"],
+                "TOTAL": ["amount", "1 500,00"], "PAYMENT_DETAILS": ["iban", "FR76 3000 3000 0000 0000 0000 000"]}},
+    {"file": "data/scans/3/111.png", "doc_type": "invoice", "note": "Norsys tax invoice",
+     "fields": {"SELLER_NAME": ["text", "Norsys"], "NUMBER": ["id", "INV-2025-0876"], "SUB_TOTAL": ["amount", "30 000,00"],
+                "TAX": ["amount", "6 000,00"], "TOTAL": ["amount", "36 000,00"]}},
+    {"file": "data/scans/3/110.jpg", "doc_type": "contract", "note": "French car-loan contract",
+     "fields": {"AMOUNT": ["amount", "240 800,00"], "RATE": ["number", "5.15"], "DURATION_MONTHS": ["number", "24"],
+                "MONTHLY_PAYMENT": ["amount", "10 580,41"]}}
+  ]
+}
