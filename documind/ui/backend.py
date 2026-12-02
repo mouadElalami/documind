@@ -15,6 +15,15 @@ class BackendError(Exception):
         self.status, self.detail = status, detail
 
 
+def _streamlit_ip() -> str | None:
+    """The browser's address as Streamlit sees it (None outside a Streamlit session): the per-address sign-in limit."""
+    try:
+        import streamlit as st
+        return st.context.ip_address
+    except Exception:
+        return None
+
+
 class LocalBackend:
     """Runs here: documind.api.accounts (the same SQLite database the API uses, so accounts and history are shared) + the DocumentService."""
 
@@ -50,7 +59,7 @@ class LocalBackend:
 
     def login(self, email: str, password: str) -> dict:
         from ..api import accounts
-        return self._call(accounts.login, accounts.Login(email=email, password=password))
+        return self._call(accounts.sign_in, email, password, _streamlit_ip())       # same throttling as the API (429 -> BackendError)
 
     def logout(self, token: str) -> None:
         from ..api import accounts

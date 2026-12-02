@@ -198,17 +198,17 @@ def test_cheque_is_routed_read_and_checked(client):
     assert forced["doc_type"] == "invoice" and _post(client, "c.png", CHEQUE_PNG, params={"doc_type": "passport"}).status_code == 422
 
 
-def test_cheque_csv_and_batch_never_merge_the_three_types(client):
+def test_cheque_csv_and_batch_never_merge_the_three_types(client, auth_headers):
     head = _post(client, "c.png", CHEQUE_PNG, params={"format": "csv"})
     assert head.content.decode("utf-8-sig").splitlines()[0] == ",".join(cheques.CHEQUE_COLUMNS) and "cheques.csv" in head.headers["content-disposition"]
     files = [("files", ("a.png", INVOICE_PNG, "image/png")), ("files", ("b.png", RECEIPT_PNG, "image/png")), ("files", ("c.png", CHEQUE_PNG, "image/png")),
              ("files", ("d.png", CHEQUE_PNG, "image/png"))]
-    z = zipfile.ZipFile(io.BytesIO(client.post("/extract/batch", files=files).content))
+    z = zipfile.ZipFile(io.BytesIO(client.post("/extract/batch", files=files, headers=auth_headers).content))
     assert sorted(z.namelist()) == ["cheques.csv", "invoices.csv", "receipts.csv"]
     heads = {n: z.read(n).decode("utf-8-sig").splitlines() for n in z.namelist()}
     assert len(heads["cheques.csv"]) == 3 and heads["cheques.csv"][0].startswith("file,BANK,CHEQUE_NO") and heads["receipts.csv"][0].startswith("file,STORE")
     assert heads["invoices.csv"][0].startswith("file,SELLER_NAME")
-    assert client.post("/extract/batch", files=files, params={"format": "json"}).json()["csv_files"] == {"invoices.csv": 1, "receipts.csv": 1, "cheques.csv": 2}
+    assert client.post("/extract/batch", files=files, params={"format": "json"}, headers=auth_headers).json()["csv_files"] == {"invoices.csv": 1, "receipts.csv": 1, "cheques.csv": 2}
 
 
 def test_history_shows_the_cheque_amount_and_the_dataset_keeps_a_csv_per_type(client):

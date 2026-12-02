@@ -66,5 +66,17 @@ os.environ.setdefault("OPENCV_IO_MAX_IMAGE_PIXELS", str(MAX_IMAGE_PIXELS))
 # Extractions the API runs at the same time (each one is CPU-heavy OCR); requests over the cap wait their turn.
 MAX_CONCURRENT_EXTRACTIONS = int(os.getenv("MAX_CONCURRENT_EXTRACTIONS", "2"))
 PDF_DPI = int(os.getenv("PDF_DPI", "300"))
+# ---- limits against hammering (documind/api/ratelimit.py). In memory: reset on restart, not shared between uvicorn workers.
+# Sign-in: after LOGIN_MAX_FAILURES failures for one email within LOGIN_WINDOW_SECONDS, that email is locked until the window
+# passes (HTTP 429); LOGIN_MAX_FAILURES_PER_IP failures from one address (any emails) lock that address the same way.
+LOGIN_MAX_FAILURES = int(os.getenv("LOGIN_MAX_FAILURES", "5"))
+LOGIN_MAX_FAILURES_PER_IP = int(os.getenv("LOGIN_MAX_FAILURES_PER_IP", "20"))
+LOGIN_WINDOW_SECONDS = float(os.getenv("LOGIN_WINDOW_SECONDS", "900"))
+# /extract + /extract/batch requests per address per minute (0 = no limit); a batch counts as one request.
+EXTRACT_REQUESTS_PER_MINUTE = int(os.getenv("EXTRACT_REQUESTS_PER_MINUTE", "10"))
+# Extraction requests allowed to WAIT for a free slot (on top of the MAX_CONCURRENT_EXTRACTIONS running); more -> HTTP 503.
+MAX_QUEUED_EXTRACTIONS = int(os.getenv("MAX_QUEUED_EXTRACTIONS", "8"))
+# Behind a reverse proxy only: take the client address from the last X-Forwarded-For entry instead of the connection.
+TRUST_PROXY_HEADERS = os.getenv("TRUST_PROXY_HEADERS", "0").lower() in ("1", "true", "yes", "on")
 # A sign-in token stops working this many days after it was issued (0 = never expires).
 SESSION_TTL_DAYS = float(os.getenv("SESSION_TTL_DAYS", "30"))

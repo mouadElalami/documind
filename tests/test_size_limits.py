@@ -70,11 +70,13 @@ def stub_extract(monkeypatch):
 # ------------------------------------------------------------------------------------------------ batch size
 def test_too_many_files_in_a_batch_is_413_before_any_extraction(monkeypatch, stub_extract):
     monkeypatch.setattr(main, "MAX_BATCH_FILES", 3)
+    monkeypatch.setitem(main.app.dependency_overrides, main.accounts.current_user, lambda: {"id": 1, "name": "T", "email": "t@example.com"})
+    h = {"Authorization": "Bearer test"}                       # batch needs a signed-in user
     files = [("files", (f"f{k}.png", png(20, 20), "image/png")) for k in range(4)]
-    r = TestClient(main.app).post("/extract/batch", files=files, params={"format": "json"})
+    r = TestClient(main.app).post("/extract/batch", files=files, params={"format": "json"}, headers=h)
     assert r.status_code == 413 and "MAX_BATCH_FILES" in r.json()["detail"]
     assert stub_extract == []
-    ok = TestClient(main.app).post("/extract/batch", files=files[:3], params={"format": "json"})
+    ok = TestClient(main.app).post("/extract/batch", files=files[:3], params={"format": "json"}, headers=h)
     assert ok.status_code == 200 and len(stub_extract) == 3
 
 

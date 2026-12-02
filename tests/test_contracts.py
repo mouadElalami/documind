@@ -250,17 +250,17 @@ def test_contract_is_routed_read_and_checked(client):
     assert forced["doc_type"] == "invoice" and _post(client, "k.png", CONTRACT_PNG, params={"doc_type": "passport"}).status_code == 422
 
 
-def test_contract_csv_and_batch_never_merge_the_four_types(client):
+def test_contract_csv_and_batch_never_merge_the_four_types(client, auth_headers):
     head = _post(client, "k.png", CONTRACT_PNG, params={"format": "csv"})
     assert head.content.decode("utf-8-sig").splitlines()[0] == ",".join(contracts.CONTRACT_COLUMNS) and "contracts.csv" in head.headers["content-disposition"]
     files = [("files", ("a.png", INVOICE_PNG, "image/png")), ("files", ("b.png", RECEIPT_PNG, "image/png")), ("files", ("c.png", CHEQUE_PNG, "image/png")),
              ("files", ("k.png", CONTRACT_PNG, "image/png")), ("files", ("l.png", CONTRACT_PNG, "image/png"))]
-    z = zipfile.ZipFile(io.BytesIO(client.post("/extract/batch", files=files).content))
+    z = zipfile.ZipFile(io.BytesIO(client.post("/extract/batch", files=files, headers=auth_headers).content))
     assert sorted(z.namelist()) == ["cheques.csv", "contracts.csv", "invoices.csv", "receipts.csv"]
     rows = {n: z.read(n).decode("utf-8-sig").splitlines() for n in z.namelist()}
     assert len(rows["contracts.csv"]) == 3 and rows["contracts.csv"][0].startswith("file,CONTRACT_TYPE,TITLE") and rows["cheques.csv"][0].startswith("file,BANK")
     assert rows["receipts.csv"][0].startswith("file,STORE") and rows["invoices.csv"][0].startswith("file,SELLER_NAME")
-    assert client.post("/extract/batch", files=files, params={"format": "json"}).json()["csv_files"] == {"invoices.csv": 1, "receipts.csv": 1, "cheques.csv": 1, "contracts.csv": 2}
+    assert client.post("/extract/batch", files=files, params={"format": "json"}, headers=auth_headers).json()["csv_files"] == {"invoices.csv": 1, "receipts.csv": 1, "cheques.csv": 1, "contracts.csv": 2}
 
 
 def test_history_and_dataset_export_with_contracts(client):

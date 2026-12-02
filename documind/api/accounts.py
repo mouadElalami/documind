@@ -25,11 +25,12 @@ from pathlib import Path
 import psycopg2
 import psycopg2.extras
 import psycopg2.pool
-from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.responses import Response
 from pydantic import BaseModel
 
 from ..config import DATA_DIR, REPORTS_DIR, SESSION_TTL_DAYS
+from . import ratelimit
 
 SCANS = DATA_DIR / "scans"          # one folder per account: the original images/PDFs of every scan
 DB = DATA_DIR / "documind.db"       # SQLite file, used when DOCUMIND_DB=sqlite (tests point it at a temporary folder)
@@ -223,13 +224,32 @@ def register(b: Register):
     return _session(uid, name, email)
 
 
-@router.post("/auth/login")
-def login(b: Login):
-    rows, _ = q("SELECT id,email,name,salt,pw FROM users WHERE email=%s", (b.email.strip().lower(),))
-    if not rows or not hmac.compare_digest(rows[0][4], _hash(b.password, rows[0][3])):
+_DUMMY_SALT = secrets.token_hex(16)
+_DUMMY_HASH = _hash("not a password", _DUMMY_SALT)
+
+
+def sign_in(email: str, password: str, ip: str | None) -> dict:
+    """Sign-in for the API and the Streamlit page alike. Throttled (ratelimit.limiter): a locked-out email or address gets 429
+    with Retry-After, even with the right password. An unknown email and a wrong password get the same answer, in the same
+    time (a password hash is computed either way)."""
+    email = email.strip().lower()
+    try:
+        ratelimit.limiter.check_login(email, ip)
+    except ratelimit.Limited as exc:
+        raise HTTPException(429, str(exc), headers={"Retry-After": str(exc.retry_after)})
+    rows, _ = q("SELECT id,email,name,salt,pw FROM users WHERE email=%s", (email,))
+    salt, stored = (rows[0][3], rows[0][4]) if rows else (_DUMMY_SALT, _DUMMY_HASH)
+    if not hmac.compare_digest(stored, _hash(password, salt)) or not rows:
+        ratelimit.limiter.login_failed(email, ip)
         raise HTTPException(401, "Wrong email or password")
+    ratelimit.limiter.login_succeeded(email)
     u = rows[0]
     return _session(u[0], u[2], u[1])
+
+
+@router.post("/auth/login")
+def login(b: Login, request: Request):
+    return sign_in(b.email, b.password, ratelimit.client_ip(request))
 
 
 @router.get("/auth/me")

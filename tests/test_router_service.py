@@ -118,18 +118,18 @@ def test_single_csv_has_only_its_own_columns(client):
     assert head == "file,SELLER_NAME,TOTAL,N_ITEMS,ITEMS"
 
 
-def test_batch_never_merges_types(client):
+def test_batch_never_merges_types(client, auth_headers):
     files = [("files", ("a.png", INVOICE_PNG, "image/png")), ("files", ("b.png", RECEIPT_PNG, "image/png")), ("files", ("c.png", RECEIPT_PNG, "image/png"))]
-    mixed = client.post("/extract/batch", files=files)
+    mixed = client.post("/extract/batch", files=files, headers=auth_headers)
     assert mixed.headers["content-type"] == "application/zip"
     z = zipfile.ZipFile(io.BytesIO(mixed.content))
     assert sorted(z.namelist()) == ["invoices.csv", "receipts.csv"]
     inv, rec = (z.read(n).decode("utf-8-sig").splitlines() for n in ("invoices.csv", "receipts.csv"))
     assert len(inv) == 2 and len(rec) == 3                                         # header + 1 invoice, header + 2 receipts
     assert inv[0].startswith("file,SELLER_NAME") and rec[0].startswith("file,STORE")
-    same = client.post("/extract/batch", files=files[1:])                         # only receipts: a plain csv
+    same = client.post("/extract/batch", files=files[1:], headers=auth_headers)                         # only receipts: a plain csv
     assert same.headers["content-type"].startswith("text/csv") and "receipts.csv" in same.headers["content-disposition"]
-    js = client.post("/extract/batch", files=files, params={"format": "json"}).json()
+    js = client.post("/extract/batch", files=files, params={"format": "json"}, headers=auth_headers).json()
     assert js["csv_files"] == {"invoices.csv": 1, "receipts.csv": 2}
 
 

@@ -23,7 +23,7 @@ from ..config import MAX_BATCH_FILES, MAX_CONCURRENT_EXTRACTIONS, MAX_UPLOAD_MB
 from ..inference.extractor import ModelNotFound
 from ..inference.service import CSV_NAMES, DocumentService
 from ..preprocessing import DocumentTooLarge
-from . import accounts
+from . import accounts, ratelimit
 
 
 class _NoCacheStatic(StaticFiles):
@@ -83,8 +83,40 @@ class _UploadSizeLimit:
         await self.app(scope, counting_receive, send)
 
 
+class _ExtractionAdmission:
+    """Before an extraction request's upload is read: /extract/batch needs a bearer token (401), one address may send
+    EXTRACT_REQUESTS_PER_MINUTE requests a minute (429 + Retry-After), and at most MAX_CONCURRENT_EXTRACTIONS running plus
+    MAX_QUEUED_EXTRACTIONS waiting are admitted (503 + Retry-After). /health and every other path are never limited."""
+
+    PATHS = ("/extract", "/extract/batch")
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or scope.get("method") != "POST" or scope.get("path") not in self.PATHS:
+            return await self.app(scope, receive, send)
+        if scope["path"] == "/extract/batch":
+            auth = dict(scope.get("headers") or []).get(b"authorization", b"").decode("latin1")
+            if not auth.lower().startswith("bearer ") or not auth[7:].strip():
+                return await JSONResponse({"detail": "Please sign in: batch extraction needs an account."}, status_code=401,
+                                          headers={"WWW-Authenticate": "Bearer"})(scope, receive, send)
+        limiter = ratelimit.limiter                                  # looked up per request: tests replace it
+        try:
+            limiter.admit_extraction(ratelimit.client_ip(scope))
+        except ratelimit.Limited as exc:
+            status = 503 if isinstance(exc, ratelimit.QueueFull) else 429
+            return await JSONResponse({"detail": str(exc)}, status_code=status,
+                                      headers={"Retry-After": str(exc.retry_after)})(scope, receive, send)
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            limiter.extraction_done()
+
+
 app = FastAPI(title="DocuMind AI - extraction API", version="1.0", lifespan=_lifespan)
 app.add_middleware(_UploadSizeLimit)
+app.add_middleware(_ExtractionAdmission)                  # outside the size check: a refused request is never read
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])   # added last = outermost: the 413s get CORS headers too
 
 app.include_router(accounts.router)
@@ -190,11 +222,13 @@ async def extract(file: UploadFile = File(...), format: str = Query("json", patt
 
 
 @app.post("/extract/batch")
-async def extract_batch(files: list[UploadFile] = File(...), format: str = Query("csv", pattern="^(json|csv)$"), doc_type: str = DOC_TYPE):
+async def extract_batch(files: list[UploadFile] = File(...), format: str = Query("csv", pattern="^(json|csv)$"), doc_type: str = DOC_TYPE,
+                        user=Depends(accounts.current_user)):
     """Many files -> ONE CSV PER DOCUMENT TYPE (never mixed).
     format=csv : only one type in the batch -> invoices.csv or receipts.csv;  several types -> extractions.zip with one csv per type.
     format=json: {"results": [...], "errors": [...], "csv_files": {"invoices.csv": n_rows, ...}}.
-    More than MAX_BATCH_FILES files -> 413 before anything is read. A file over a size limit is reported in `errors`."""
+    Needs a signed-in user (401). More than MAX_BATCH_FILES files -> 413 before anything is read. A file over a size limit
+    is reported in `errors`."""
     if len(files) > MAX_BATCH_FILES:
         raise HTTPException(413, f"{len(files)} files in one batch; the limit is {MAX_BATCH_FILES} (MAX_BATCH_FILES). Send them in smaller batches.")
     results, errors = [], []
